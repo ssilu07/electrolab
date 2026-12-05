@@ -6,6 +6,7 @@ import { App as CapApp } from '@capacitor/app';
 export class NativeBridge {
   private static isInitialized = false;
   private static backButtonHandlers: (() => boolean)[] = [];
+  public static hapticsEnabled = true;
 
   /**
    * Check if running on Android or iOS native container
@@ -65,6 +66,7 @@ export class NativeBridge {
    * Tactile Haptic Vibration for interactions, clicks, and circuit blowups
    */
   public static async haptic(type: 'light' | 'medium' | 'heavy' | 'success' | 'warning' | 'error' | 'explode'): Promise<void> {
+    if (!this.hapticsEnabled) return;
     try {
       if (this.isNative()) {
         switch (type) {

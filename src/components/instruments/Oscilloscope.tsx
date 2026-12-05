@@ -239,11 +239,12 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
       onMouseDown={handleMouseDown}
       onTouchStart={handleTouchStart}
       style={{ left: `${clampedLeft}px`, top: `${clampedTop}px`, width: `${safeWidth}px` }}
-      className="fixed z-40 max-w-[calc(100vw-20px)] bg-slate-900/95 backdrop-blur-md p-3 rounded-2xl shadow-2xl border border-cyan-500/30 select-none cursor-grab active:cursor-grabbing font-mono touch-none overflow-hidden"
+      className="fixed z-40 max-w-[calc(100vw-20px)] bg-gradient-to-b from-[#172033] via-[#0b111e] to-[#050811] p-3 rounded-[22px] shadow-[0_24px_60px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.18)] border-[3px] border-slate-700/80 border-b-[7px] border-b-black ring-1 ring-cyan-500/35 select-none cursor-grab active:cursor-grabbing font-mono touch-none overflow-hidden"
     >
       {/* Scope Header */}
-      <div className="flex items-center justify-between pb-2 border-b border-slate-800 text-cyan-400 text-xs font-bold tracking-wider">
+      <div className="flex items-center justify-between pb-2 border-b border-slate-800 text-cyan-400 text-xs font-display font-bold tracking-wider">
         <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse" />
           <Activity className="w-4 h-4 text-emerald-400" />
           <span>DSO-2000 PHOSPHOR SCOPE</span>
         </div>
@@ -281,8 +282,8 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
         </div>
       </div>
 
-      {/* Screen Container */}
-      <div className="mt-2.5 relative border-2 border-slate-800 rounded-lg overflow-hidden bg-black shadow-inner">
+      {/* Screen Container (Recessed CRT/OLED Bezel) */}
+      <div className="mt-2.5 relative border-[4px] border-slate-950 rounded-xl overflow-hidden bg-black shadow-[inset_0_4px_18px_rgba(0,0,0,0.9),0_0_20px_rgba(16,185,129,0.12)] ring-1 ring-white/10">
         <canvas ref={canvasRef} width={360} height={160} className="w-full h-40 block" />
 
         <div className="absolute top-1.5 left-2 flex gap-3 text-[10px] text-emerald-400/90 font-mono font-bold bg-black/60 px-2 py-0.5 rounded">
@@ -308,10 +309,8 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
                   soundFX.playDialTick();
                   onUpdateState({ voltsDiv: v });
                 }}
-                className={`px-1 py-0.5 rounded text-[10px] font-bold text-center truncate ${
-                  state.voltsDiv === v
-                    ? 'bg-cyan-500 text-black'
-                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                className={`game-btn px-1 py-1 rounded-lg border-b-[3px] text-[10px] font-bold text-center truncate ${
+                  state.voltsDiv === v ? 'game-btn-cyan' : 'game-btn-slate'
                 }`}
               >
                 {v}V
@@ -330,10 +329,8 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
                   soundFX.playDialTick();
                   onUpdateState({ timeDivMs: t });
                 }}
-                className={`px-1 py-0.5 rounded text-[10px] font-bold text-center truncate ${
-                  state.timeDivMs === t
-                    ? 'bg-cyan-500 text-black'
-                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                className={`game-btn px-1 py-1 rounded-lg border-b-[3px] text-[10px] font-bold text-center truncate ${
+                  state.timeDivMs === t ? 'game-btn-cyan' : 'game-btn-slate'
                 }`}
               >
                 {t}ms

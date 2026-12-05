@@ -11,26 +11,25 @@ export const ToastContainer: React.FC<ToastProps> = ({ toasts, onDismiss }) => {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed top-16 right-4 z-50 flex flex-col gap-2.5 max-w-sm pointer-events-none">
+    <div
+      style={{ top: 'calc(max(6px, env(safe-area-inset-top, 0px)) + 54px)' }}
+      className="fixed right-3 sm:right-4 z-50 flex flex-col gap-2.5 max-w-sm pointer-events-none"
+    >
       {toasts.map((toast) => {
-        let borderColor = 'border-cyan-500/40 shadow-cyan-500/20';
-        let bgColor = 'bg-slate-900/80';
+        let borderColor = 'game-card-cyan';
         let Icon = Info;
         let iconColor = 'text-cyan-400';
 
         if (toast.type === 'danger') {
-          borderColor = 'border-red-500/60 shadow-red-500/25';
-          bgColor = 'bg-red-950/75';
+          borderColor = 'border-red-400/70 border-b-red-900 shadow-red-500/25';
           Icon = Zap;
           iconColor = 'text-red-400';
         } else if (toast.type === 'warning') {
-          borderColor = 'border-amber-500/60 shadow-amber-500/25';
-          bgColor = 'bg-amber-950/75';
+          borderColor = 'game-card-amber';
           Icon = AlertCircle;
           iconColor = 'text-amber-400';
         } else if (toast.type === 'success') {
-          borderColor = 'border-emerald-500/60 shadow-emerald-500/25';
-          bgColor = 'bg-emerald-950/75';
+          borderColor = 'game-card-emerald';
           Icon = CheckCircle;
           iconColor = 'text-emerald-400';
         }
@@ -38,19 +37,19 @@ export const ToastContainer: React.FC<ToastProps> = ({ toasts, onDismiss }) => {
         return (
           <div
             key={toast.id}
-            className={`pointer-events-auto flex items-start gap-3 p-3.5 rounded-2xl border ${borderColor} ${bgColor} shadow-2xl backdrop-blur-2xl animate-in slide-in-from-right duration-200 transition`}
+            className={`pointer-events-auto game-card flex items-start gap-3 p-3.5 rounded-2xl ${borderColor} animate-in slide-in-from-right duration-200`}
           >
             <Icon className={`w-5 h-5 shrink-0 ${iconColor} mt-0.5`} />
             <div className="flex-1 flex flex-col">
-              <span className="text-xs font-bold text-white tracking-wide">{toast.title}</span>
-              <p className="text-[11px] text-slate-300 leading-snug mt-0.5">{toast.message}</p>
+              <span className="font-display text-xs font-bold text-white tracking-wider uppercase">{toast.title}</span>
+              <p className="text-[11px] text-slate-200 leading-snug mt-0.5">{toast.message}</p>
               {toast.action && (
                 <button
                   onClick={() => {
                     toast.action?.onClick();
                     onDismiss(toast.id);
                   }}
-                  className="mt-2 self-start px-3 py-1 rounded-lg text-[11px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 hover:bg-cyan-500/30 active:scale-95 transition"
+                  className="mt-2 self-start game-btn game-btn-cyan px-3 py-1 rounded-lg border-b-[3px] text-[11px] font-bold"
                 >
                   {toast.action.label}
                 </button>

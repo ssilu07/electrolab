@@ -152,102 +152,114 @@ export const Multimeter: React.FC<MultimeterProps> = ({
       onMouseDown={handleMouseDown}
       onTouchStart={handleTouchStart}
       style={{ left: `${Math.min(state.x, Math.max(10, window.innerWidth - 270))}px`, top: `${Math.min(state.y, Math.max(60, window.innerHeight - 380))}px` }}
-      className="fixed z-40 w-64 max-w-[calc(100vw-20px)] bg-gradient-to-b from-amber-500 to-amber-700 p-2.5 rounded-2xl shadow-2xl border-2 border-amber-400 select-none cursor-grab active:cursor-grabbing font-sans touch-none"
+      className="fixed z-40 w-64 max-w-[calc(100vw-20px)] bg-gradient-to-b from-slate-900 via-slate-950 to-black p-2 rounded-[26px] shadow-[0_24px_50px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.2)] border-[5px] border-amber-500/90 border-b-[8px] border-b-amber-700 select-none cursor-grab active:cursor-grabbing font-sans touch-none"
     >
-      {/* Header bar */}
-      <div className="flex items-center justify-between pb-1.5 border-b border-amber-600/40 text-amber-950 font-bold text-xs tracking-wider">
-        <div className="flex items-center gap-1.5">
-          <Move className="w-3.5 h-3.5" />
-          <span>TRUE RMS DMM-99</span>
-        </div>
-        <button
-          onClick={onClose}
-          className="p-1 hover:bg-amber-600/40 rounded text-amber-950 hover:text-black transition"
-          title="Close DMM"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* LCD Screen */}
-      <div className="mt-2 bg-[#8da576] border-4 border-slate-900 rounded-lg p-2.5 shadow-inner">
-        <div className="flex justify-between items-center text-[10px] font-mono text-slate-800 font-semibold mb-0.5">
-          <span className="uppercase">{state.mode.replace('_', ' ')}</span>
+      {/* Inner Rugged Yellow-Amber Faceplate */}
+      <div className="bg-gradient-to-b from-amber-500 to-amber-600 rounded-[18px] p-2.5 border border-amber-300/50 shadow-inner">
+        {/* Header bar with Corner Screws */}
+        <div className="flex items-center justify-between pb-1.5 border-b border-amber-700/40 text-amber-950 font-display font-bold text-xs tracking-wider">
+          <div className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-slate-900/70 border border-amber-300/40" />
+            <Move className="w-3.5 h-3.5" />
+            <span>TRUE RMS DMM-99</span>
+          </div>
           <div className="flex items-center gap-1">
-            {isHold && <span className="bg-slate-800 text-[#8da576] px-1 rounded text-[9px]">HOLD</span>}
-            {state.mode === 'continuity' && <Volume2 className="w-3 h-3 text-slate-800" />}
+            <button
+              onClick={() => {
+                soundFX.playClick(1.3);
+                setIsHold((h) => !h);
+              }}
+              className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border-b-2 transition active:translate-y-0.5 ${
+                isHold ? 'bg-slate-950 text-amber-300 border-slate-800' : 'bg-amber-400/60 text-amber-950 border-amber-700'
+              }`}
+              title="Hold Reading"
+            >
+              HOLD
+            </button>
+            <button
+              onClick={onClose}
+              className="p-1 hover:bg-amber-700/30 rounded text-amber-950 hover:text-black transition"
+              title="Close DMM"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
         </div>
-        <div className="flex justify-between items-baseline">
-          <span className="font-mono text-3xl font-bold tracking-widest text-slate-950 drop-shadow-sm">
-            {displayReading}
-          </span>
-          <span className="font-mono text-lg font-bold text-slate-900">{unit}</span>
-        </div>
-        <div className="flex justify-between text-[9px] font-mono text-slate-700 mt-1">
-          <span>AUTO RANGE</span>
-          <span>600V CAT III</span>
-        </div>
-      </div>
 
-      {/* Rotary Selector Dial Buttons */}
-      <div className="mt-3 bg-slate-900/90 rounded-xl p-2 border border-slate-800">
-        <div className="text-[10px] text-slate-400 text-center font-mono uppercase mb-1.5 font-semibold">
-          Function Mode
+        {/* Glowing Backlit OLED/LCD Screen */}
+        <div className="mt-2 bg-[#06131c] border-[3px] border-slate-900 rounded-xl p-2.5 shadow-[inset_0_4px_14px_rgba(0,0,0,0.85),0_1px_0_rgba(255,255,255,0.3)]">
+          <div className="flex justify-between items-center text-[10px] font-mono text-cyan-400/80 font-semibold mb-0.5">
+            <span className="uppercase">{state.mode.replace('_', ' ')}</span>
+            <div className="flex items-center gap-1">
+              {isHold && <span className="bg-amber-400 text-slate-950 px-1 rounded text-[9px] font-bold">HOLD</span>}
+              {state.mode === 'continuity' && <Volume2 className="w-3 h-3 text-emerald-400" />}
+            </div>
+          </div>
+          <div className="flex justify-between items-baseline">
+            <span
+              style={{ textShadow: '0 0 14px rgba(34, 211, 238, 0.7)' }}
+              className="font-mono text-3xl font-bold tracking-widest text-cyan-300"
+            >
+              {displayReading}
+            </span>
+            <span className="font-display text-lg font-bold text-cyan-400">{unit}</span>
+          </div>
+          <div className="flex justify-between text-[9px] font-mono text-slate-400 mt-1">
+            <span>AUTO RANGE</span>
+            <span>600V CAT III</span>
+          </div>
         </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            onClick={() => selectMode('voltage_dc')}
-            className={`py-1.5 px-2 rounded font-mono text-xs font-bold transition flex items-center justify-center gap-1 ${
-              state.mode === 'voltage_dc'
-                ? 'bg-amber-400 text-slate-950 shadow-md scale-102'
-                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-            }`}
-          >
-            V (DC)
-          </button>
-          <button
-            onClick={() => selectMode('current_ma')}
-            className={`py-1.5 px-2 rounded font-mono text-xs font-bold transition flex items-center justify-center gap-1 ${
-              state.mode === 'current_ma'
-                ? 'bg-amber-400 text-slate-950 shadow-md scale-102'
-                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-            }`}
-          >
-            mA (Current)
-          </button>
-          <button
-            onClick={() => selectMode('resistance')}
-            className={`py-1.5 px-2 rounded font-mono text-xs font-bold transition flex items-center justify-center gap-1 ${
-              state.mode === 'resistance'
-                ? 'bg-amber-400 text-slate-950 shadow-md scale-102'
-                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-            }`}
-          >
-            Ω (Ohms)
-          </button>
-          <button
-            onClick={() => selectMode('continuity')}
-            className={`py-1.5 px-2 rounded font-mono text-xs font-bold transition flex items-center justify-center gap-1 ${
-              state.mode === 'continuity'
-                ? 'bg-amber-400 text-slate-950 shadow-md scale-102'
-                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-            }`}
-          >
-            Continuity ·)))
-          </button>
-        </div>
-      </div>
 
-      {/* Probe Connection status */}
-      <div className="mt-2.5 flex items-center justify-between bg-slate-900/60 rounded-lg p-1.5 px-2 text-[11px] font-mono">
-        <div className="flex items-center gap-1.5">
-          <div className="w-2.5 h-2.5 rounded-full bg-red-500 shadow-sm shadow-red-500" />
-          <span className="text-slate-200">Red:</span>
-          <span className="text-red-300 font-bold truncate max-w-[55px]">
-            {state.redProbe.attachedPinId ? state.redProbe.attachedPinId.split(':')[1] : 'Unpinned'}
-          </span>
+        {/* Tactile Mode Buttons */}
+        <div className="mt-2.5 bg-slate-950/95 rounded-xl p-2 border border-slate-800 shadow-inner">
+          <div className="text-[10px] text-slate-400 text-center font-display uppercase mb-1.5 font-bold tracking-wider">
+            Function Dial
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              onClick={() => selectMode('voltage_dc')}
+              className={`game-btn py-1.5 px-2 rounded-lg font-mono text-xs font-bold border-b-[4px] flex items-center justify-center gap-1 ${
+                state.mode === 'voltage_dc' ? 'game-btn-amber' : 'game-btn-slate'
+              }`}
+            >
+              V (DC)
+            </button>
+            <button
+              onClick={() => selectMode('current_ma')}
+              className={`game-btn py-1.5 px-2 rounded-lg font-mono text-xs font-bold border-b-[4px] flex items-center justify-center gap-1 ${
+                state.mode === 'current_ma' ? 'game-btn-amber' : 'game-btn-slate'
+              }`}
+            >
+              mA (Curr)
+            </button>
+            <button
+              onClick={() => selectMode('resistance')}
+              className={`game-btn py-1.5 px-2 rounded-lg font-mono text-xs font-bold border-b-[4px] flex items-center justify-center gap-1 ${
+                state.mode === 'resistance' ? 'game-btn-amber' : 'game-btn-slate'
+              }`}
+            >
+              Ω (Ohms)
+            </button>
+            <button
+              onClick={() => selectMode('continuity')}
+              className={`game-btn py-1.5 px-2 rounded-lg font-mono text-xs font-bold border-b-[4px] flex items-center justify-center gap-1 ${
+                state.mode === 'continuity' ? 'game-btn-amber' : 'game-btn-slate'
+              }`}
+            >
+              Cont ·)))
+            </button>
+          </div>
         </div>
+
+        {/* Probe Connection status */}
+        <div className="mt-2 flex items-center justify-between bg-slate-950/85 rounded-xl p-1.5 px-2 text-[11px] font-mono border border-slate-800">
+          <div className="flex items-center gap-1.5">
+            <div className="w-2.5 h-2.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]" />
+            <span className="text-slate-200">Red:</span>
+            <span className="text-red-300 font-bold truncate max-w-[55px]">
+              {state.redProbe.attachedPinId ? state.redProbe.attachedPinId.split(':')[1] : 'Open'}
+            </span>
+          </div>
         <div className="flex items-center gap-1.5">
           <div className="w-2.5 h-2.5 rounded-full bg-slate-400" />
           <span className="text-slate-200">Black:</span>
@@ -260,6 +272,7 @@ export const Multimeter: React.FC<MultimeterProps> = ({
       <div className="mt-2 text-center text-[10px] text-amber-950 font-semibold flex items-center justify-center gap-1">
         <Pin className="w-3 h-3" />
         <span>Click pins on board to attach probes</span>
+      </div>
       </div>
     </div>
   );

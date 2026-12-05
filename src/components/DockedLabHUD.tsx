@@ -147,17 +147,17 @@ export const DockedLabHUD: React.FC<DockedLabHUDProps> = ({
           <ChevronDown className="w-3.5 h-3.5" />
         </button>
 
-        {/* LEFT CARD: DC Voltage / Live Digital Meter (Image 1 Style) */}
+        {/* LEFT CARD: DC Voltage / Live Digital Meter */}
         <div
           onClick={cycleMeterMode}
           title="Tap to cycle Voltage / Current / Power"
-          className="rounded-2xl bg-[#0b111e]/92 backdrop-blur-xl border border-white/10 hover:border-sky-400/40 p-2.5 shadow-[0_10px_30px_rgba(0,0,0,0.65)] cursor-pointer transition active:scale-[0.99]"
+          className="game-card game-card-cyan rounded-2xl p-2.5 cursor-pointer active:translate-y-[2px]"
         >
           <div className="flex items-center gap-1.5 mb-1.5">
-            <span className="w-5 h-5 rounded-md bg-sky-500 text-slate-950 font-black text-[11px] flex items-center justify-center shadow-sm shadow-sky-500/40">
+            <span className="w-5 h-5 rounded-md bg-gradient-to-b from-cyan-300 to-sky-500 text-slate-950 font-display font-black text-[11px] flex items-center justify-center shadow-sm shadow-cyan-500/40">
               {meterBadge}
             </span>
-            <span className="text-[11px] font-bold text-slate-200 truncate">{meterLabel}</span>
+            <span className="font-display text-[11px] font-bold text-slate-100 tracking-wide truncate">{meterLabel}</span>
           </div>
 
           <div className="flex items-center justify-between gap-2">
@@ -192,7 +192,7 @@ export const DockedLabHUD: React.FC<DockedLabHUDProps> = ({
           </div>
         </div>
 
-        {/* RIGHT CARD: Live Component Telemetry Card (Image 1 Style) */}
+        {/* RIGHT CARD: Live Component Telemetry Card */}
         <div
           onClick={() => {
             if (activeComp) {
@@ -201,7 +201,7 @@ export const DockedLabHUD: React.FC<DockedLabHUDProps> = ({
             }
           }}
           title="Tap to inspect component"
-          className="rounded-2xl bg-[#0b111e]/92 backdrop-blur-xl border border-white/10 hover:border-emerald-400/40 p-2.5 shadow-[0_10px_30px_rgba(0,0,0,0.65)] cursor-pointer transition flex flex-col justify-between"
+          className="game-card game-card-emerald rounded-2xl p-2.5 cursor-pointer flex flex-col justify-between active:translate-y-[2px]"
         >
           {/* Header Row: 3D Icon + Name + Green Toggle */}
           <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-white/10">

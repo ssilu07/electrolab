@@ -4,6 +4,7 @@ import { soundFX } from '../audio/SoundFX';
 import { NativeBridge } from '../utils/nativeBridge';
 import { adService } from '../services/adService';
 import { ratingService } from '../services/ratingService';
+import { gameProgressService } from '../services/gameProgressService';
 import confetti from 'canvas-confetti';
 import {
   Trophy,
@@ -21,6 +22,8 @@ import {
   ChevronDown,
   ChevronUp,
   ChevronRight,
+  Flame,
+  Zap,
 } from 'lucide-react';
 
 interface ChallengePanelProps {
@@ -60,6 +63,23 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
   const [objectivesOpen, setObjectivesOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true
   );
+  const [missionReward, setMissionReward] = useState<{
+    xpEarned: number;
+    sparksEarned: number;
+    streak: number;
+    stars: number;
+    leveledUp: boolean;
+  } | null>(null);
+  const [displayXp, setDisplayXp] = useState(0);
+  const [displaySparks, setDisplaySparks] = useState(0);
+  const [hadBlownInMission, setHadBlownInMission] = useState(false);
+
+  // Track if any component blew up during this mission attempt (affects 3-star rating)
+  useEffect(() => {
+    if (simulation.blownComponents.size > 0 || simulation.hasShortCircuit) {
+      setHadBlownInMission(true);
+    }
+  }, [simulation.blownComponents.size, simulation.hasShortCircuit]);
 
   // Pause banner whenever a challenge modal is open to prevent accidental clicks
   useEffect(() => {
@@ -111,7 +131,26 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
       setHasTriggeredVictory(true);
       setShowVictoryModal(true);
       soundFX.playVictory();
-      NativeBridge.haptic('heavy');
+      NativeBridge.haptic('success');
+
+      const hintCountUsed = Array.from(unlockedHints).filter((k) => k.startsWith(`${level.id}_`)).length;
+      const finalStars = hadBlownInMission ? (hintCountUsed > 0 ? 1 : 2) : hintCountUsed > 1 ? 2 : 3;
+      const reward = gameProgressService.awardMissionComplete(level.id, finalStars);
+      setMissionReward({ ...reward, stars: finalStars });
+
+      // Animated XP & Sparks count-up
+      setDisplayXp(0);
+      setDisplaySparks(0);
+      const start = performance.now();
+      const dur = 850;
+      const tick = (now: number) => {
+        const t = Math.min(1, (now - start) / dur);
+        const eased = 1 - Math.pow(1 - t, 3);
+        setDisplayXp(Math.round(reward.xpEarned * eased));
+        setDisplaySparks(Math.round(reward.sparksEarned * eased));
+        if (t < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
 
       // Warm interstitial just-in-time for Level 1 -> Level 2 transition
       if (currentLevelIndex === 0 && !isPro && hasNextLevel) {
@@ -121,22 +160,22 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
       // Trigger multi-stage celebratory confetti
       try {
         confetti({
-          particleCount: 90,
-          spread: 75,
+          particleCount: 95,
+          spread: 80,
           origin: { y: 0.5 },
           colors: ['#06b6d4', '#f59e0b', '#22c55e', '#ef4444', '#a855f7'],
         });
 
         setTimeout(() => {
           confetti({
-            particleCount: 60,
+            particleCount: 65,
             angle: 60,
             spread: 60,
             origin: { x: 0 },
             colors: ['#38bdf8', '#fbbf24', '#34d399'],
           });
           confetti({
-            particleCount: 60,
+            particleCount: 65,
             angle: 120,
             spread: 60,
             origin: { x: 1 },
@@ -147,7 +186,7 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
     } else if (!validation.completed && hasTriggeredVictory) {
       setHasTriggeredVictory(false);
     }
-  }, [validation.completed, hasTriggeredVictory, currentLevelIndex, isPro, hasNextLevel]);
+  }, [validation.completed, hasTriggeredVictory, currentLevelIndex, isPro, hasNextLevel, hadBlownInMission, level.id, unlockedHints]);
 
   // Reset victory flag when level changes
   useEffect(() => {
@@ -155,6 +194,8 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
     setShowVictoryModal(false);
     setShowHints(false);
     setHintIndex(0);
+    setHadBlownInMission(false);
+    setMissionReward(null);
   }, [level.id]);
 
   const satisfiedCount = validation.details.filter((d) => d.satisfied).length;
@@ -164,18 +205,21 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
 
   return (
     <>
-      {/* Top Gamified Level Header + 3-Star Progress Bar (Image 3 Style) */}
-      <div className="fixed top-14 left-0 right-0 z-20 px-3 py-2 bg-[#0b111e]/94 backdrop-blur-xl border-b border-white/10 font-sans space-y-1.5 shadow-[0_8px_25px_rgba(0,0,0,0.55)]">
-        <div className="max-w-2xl mx-auto flex items-center justify-between gap-2">
-          {/* Level Title & Mission */}
+      {/* Top Gamified Mission Header + 3-Star Progress Bar */}
+      <div
+        style={{ top: 'calc(max(6px, env(safe-area-inset-top, 0px)) + 48px)' }}
+        className="fixed left-1/2 -translate-x-1/2 z-20 w-[96%] max-w-2xl game-card game-card-cyan rounded-2xl px-3 py-2 font-sans space-y-1.5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          {/* Mission Title & Goal */}
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/35 flex items-center justify-center shrink-0">
+            <div className="w-7 h-7 rounded-xl bg-amber-500/20 text-amber-400 border border-amber-400/45 flex items-center justify-center shrink-0">
               <Trophy className="w-3.5 h-3.5" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <h2 className="font-black text-white text-xs sm:text-sm leading-tight truncate">
-                  Level {currentLevelIndex + 1} · {level.title}
+                <h2 className="font-display font-bold text-white text-xs sm:text-sm leading-tight truncate tracking-wide">
+                  MISSION {currentLevelIndex + 1} · {level.title}
                 </h2>
                 <span className="hidden sm:inline text-[9px] font-mono px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
                   {level.difficulty}
@@ -185,23 +229,24 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
             </div>
           </div>
 
-          {/* Energy Pill + Objectives Toggle */}
+          {/* Streak + Objectives Toggle */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl bg-orange-500/15 border border-orange-400/40 text-orange-300 font-mono font-bold text-[10px]">
+              <Flame className="w-3 h-3 text-orange-400 fill-orange-400" />
+              <span>x{gameProgressService.getState().streak}</span>
+            </div>
+
             <button
               onClick={() => {
                 soundFX.playClick();
                 setObjectivesOpen((o) => !o);
               }}
-              className="flex items-center gap-1 px-2 py-1 rounded-xl bg-[#131c31] border border-white/10 hover:border-sky-400/50 text-sky-300 font-mono font-bold text-[10px] transition active:scale-95"
-              title="Toggle Level Objectives"
+              className="game-btn game-btn-slate flex items-center gap-1 px-2.5 py-1 rounded-xl border-b-[3px] text-cyan-300 font-mono font-bold text-[10px]"
+              title="Toggle Mission Objectives"
             >
               <span>{satisfiedCount}/{totalCount}</span>
               {objectivesOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
             </button>
-
-            <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-300 font-mono font-black text-[11px]">
-              <span>⚡ {120 + currentLevelIndex * 50}</span>
-            </div>
           </div>
         </div>
 
@@ -272,18 +317,19 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
         </div>
       )}
 
-      {/* Bottom Level Controls Bar — Image 3 Style (Reset | Hint [3] | Next Level >) */}
+      {/* Bottom Mission Controls Bar (Reset | Hint | Next Mission) */}
       <div
-        style={{ bottom: 'calc(var(--ad-banner-height, 0px) + 94px)' }}
-        className="fixed left-1/2 -translate-x-1/2 z-20 w-[94%] max-w-md flex items-center gap-2 bg-[#0b111e]/94 backdrop-blur-2xl border border-white/12 p-2 rounded-2xl shadow-[0_12px_35px_rgba(0,0,0,0.8)] transition-[bottom] duration-200"
+        style={{ bottom: 'calc(var(--ad-banner-height, 0px) + max(94px, env(safe-area-inset-bottom, 0px) + 84px))' }}
+        className="fixed left-1/2 -translate-x-1/2 z-20 w-[94%] max-w-md flex items-center gap-2 game-card p-2 rounded-2xl transition-[bottom] duration-200"
       >
         <button
           onClick={() => {
             soundFX.playClick();
             NativeBridge.haptic('light');
+            setHadBlownInMission(false);
             onResetLevel();
           }}
-          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[#131c31] border border-white/10 hover:border-white/25 text-slate-200 hover:text-white text-xs font-bold transition active:scale-95 whitespace-nowrap"
+          className="game-btn game-btn-slate flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl border-b-[4px] text-xs font-bold whitespace-nowrap"
         >
           <RotateCcw className="w-3.5 h-3.5 shrink-0" />
           <span>Reset</span>
@@ -296,11 +342,11 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
             setHintAdMessage(null);
             setShowHints((prev) => !prev);
           }}
-          className="flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[#131c31] border border-amber-400/35 hover:bg-amber-500/15 text-amber-200 text-xs font-bold transition active:scale-95 whitespace-nowrap"
+          className="game-btn game-btn-amber flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl border-b-[4px] text-xs font-extrabold whitespace-nowrap"
         >
-          <Lightbulb className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <Lightbulb className="w-3.5 h-3.5 shrink-0" />
           <span>Hint</span>
-          <span className="w-4 h-4 rounded-full bg-emerald-400 text-slate-950 text-[10px] flex items-center justify-center font-black shrink-0">
+          <span className="w-4 h-4 rounded-full bg-slate-950 text-amber-300 text-[10px] flex items-center justify-center font-black shrink-0">
             {level.hints.length}
           </span>
         </button>
@@ -321,22 +367,18 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
                 onNextLevel();
               }
             }}
-            className={`flex-[1.35] flex items-center justify-center gap-1 py-2 px-3 rounded-xl text-xs font-black transition active:scale-95 shadow-lg whitespace-nowrap ${
-              currentLevelIndex >= 1 && !isPro
-                ? 'bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-400 text-slate-950 shadow-amber-500/30'
-                : validation.completed
-                ? 'bg-gradient-to-r from-emerald-500 to-green-400 text-slate-950 shadow-[0_0_20px_rgba(16,185,129,0.55)] ring-2 ring-emerald-300'
-                : 'bg-gradient-to-r from-emerald-600/80 to-green-600/80 hover:from-emerald-500 hover:to-green-500 text-white border border-emerald-400/40'
+            className={`game-btn flex-[1.35] flex items-center justify-center gap-1 py-2 px-3 rounded-xl border-b-[4px] text-xs font-display font-bold whitespace-nowrap ${
+              currentLevelIndex >= 1 && !isPro ? 'game-btn-amber' : 'game-btn-emerald'
             }`}
           >
             {currentLevelIndex >= 1 && !isPro ? (
               <>
                 <Crown className="w-3.5 h-3.5 fill-slate-950 shrink-0" />
-                <span>Next (PRO)</span>
+                <span>NEXT (PRO)</span>
               </>
             ) : (
               <>
-                <span>Next Level</span>
+                <span>NEXT MISSION</span>
                 <ChevronRight className="w-4 h-4 shrink-0" />
               </>
             )}
@@ -440,34 +482,68 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
         </div>
       )}
 
-      {/* LEVEL COMPLETE CELEBRATION MODAL (Screenshot 3) */}
+      {/* CIRCUIT SOLVED! CELEBRATION MODAL */}
       {showVictoryModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
-          <div className="w-full max-w-sm glass-modal rounded-3xl p-6 border border-emerald-500/50 shadow-[0_0_50px_rgba(16,185,129,0.3)] text-center space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fadeIn">
+          <div className="w-full max-w-sm game-card game-card-emerald rounded-3xl p-6 text-center space-y-4">
             {/* Glowing Victory Check Badge */}
-            <div className="w-16 h-16 mx-auto rounded-3xl bg-gradient-to-tr from-emerald-500 to-green-400 flex items-center justify-center text-slate-950 shadow-xl shadow-emerald-500/40 animate-bounce">
+            <div className="w-16 h-16 mx-auto rounded-3xl bg-gradient-to-tr from-emerald-400 to-green-300 flex items-center justify-center text-slate-950 shadow-xl shadow-emerald-500/50 animate-bounce border-b-4 border-emerald-700">
               <Check className="w-10 h-10 stroke-[3]" />
             </div>
 
             <div>
               <span className="text-[11px] font-mono font-bold tracking-widest text-emerald-400 uppercase">
-                Challenge Solved!
+                Mission {currentLevelIndex + 1} Cleared
               </span>
-              <h2 className="text-2xl font-black text-white mt-1">Level Complete!</h2>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-white mt-0.5 tracking-wide">
+                CIRCUIT SOLVED!
+              </h2>
+              {missionReward?.leveledUp && (
+                <div className="mt-1 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 text-[11px] font-display font-bold animate-pulse">
+                  <Sparkles className="w-3 h-3" />
+                  <span>LEVEL UP!</span>
+                </div>
+              )}
             </div>
 
-            {/* 3 Golden Stars */}
-            <div className="flex items-center justify-center gap-2 py-2">
-              <Star className="w-8 h-8 text-amber-400 fill-amber-400 drop-shadow-[0_0_12px_rgba(251,191,36,0.8)]" />
-              <Star className="w-10 h-10 text-amber-400 fill-amber-400 -mt-2 drop-shadow-[0_0_15px_rgba(251,191,36,1)]" />
-              <Star className="w-8 h-8 text-amber-400 fill-amber-400 drop-shadow-[0_0_12px_rgba(251,191,36,0.8)]" />
+            {/* 1–3 Golden Stars */}
+            <div className="flex items-center justify-center gap-2 py-1">
+              {[1, 2, 3].map((s) => {
+                const earned = (missionReward?.stars ?? 3) >= s;
+                return (
+                  <Star
+                    key={s}
+                    className={`${s === 2 ? 'w-11 h-11 -mt-2' : 'w-8 h-8'} transition-all duration-500 ${
+                      earned
+                        ? 'text-amber-400 fill-amber-400 drop-shadow-[0_0_14px_rgba(251,191,36,0.95)]'
+                        : 'text-slate-700 fill-slate-900'
+                    }`}
+                  />
+                );
+              })}
             </div>
 
-            {/* Reward coins */}
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-bold font-mono">
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>+50 Energy Coins Earned</span>
+            {/* Animated XP / Sparks / Streak Count-Up */}
+            <div className="grid grid-cols-2 gap-2">
+              <div className="p-2.5 rounded-2xl bg-slate-950/80 border border-cyan-500/35">
+                <div className="text-[10px] font-mono text-slate-400 uppercase">XP Earned</div>
+                <div className="font-display text-xl font-bold text-cyan-300">+{displayXp} XP</div>
+              </div>
+              <div className="p-2.5 rounded-2xl bg-slate-950/80 border border-amber-500/35">
+                <div className="text-[10px] font-mono text-slate-400 uppercase">Sparks</div>
+                <div className="font-display text-xl font-bold text-amber-300 flex items-center justify-center gap-1">
+                  <Zap className="w-4 h-4 fill-amber-400 text-amber-400" />
+                  <span>+{displaySparks}</span>
+                </div>
+              </div>
             </div>
+
+            {missionReward && missionReward.streak > 1 && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-orange-500/20 text-orange-300 border border-orange-400/40 text-xs font-bold font-mono">
+                <Flame className="w-3.5 h-3.5 text-orange-400 fill-orange-400" />
+                <span>{missionReward.streak}x Streak Combo Bonus!</span>
+              </div>
+            )}
 
             {/* 1-Click Rate on Google Play ribbon if not rated yet */}
             {onPromptRating && !ratingService.hasCompletedRating() && (
@@ -494,14 +570,16 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
                       setShowVictoryModal(false);
                       if (onOpenProModal) onOpenProModal();
                     }}
-                    className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 hover:from-amber-400 hover:to-yellow-300 text-slate-950 font-black text-sm shadow-xl shadow-amber-500/30 hover:scale-[1.02] active:scale-95 transition flex items-center justify-center gap-2"
+                    className="game-btn game-btn-amber w-full py-3.5 rounded-2xl font-display font-bold text-sm flex items-center justify-center gap-2"
                   >
                     <Crown className="w-4 h-4 fill-slate-950" />
-                    <span>Unlock Level 3 & All Advanced ICs (PRO)</span>
+                    <span>UNLOCK MISSION 3 &amp; PRO ICs</span>
                   </button>
                 ) : (
                   <button
                     onClick={() => {
+                      soundFX.playClick(1.25);
+                      NativeBridge.haptic('medium');
                       setShowVictoryModal(false);
                       if (!isPro) {
                         adService.triggerNaturalBreakInterstitial('challenge_level_0_victory').catch(() => {});
@@ -511,17 +589,17 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
                       }
                       onNextLevel();
                     }}
-                    className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-500 to-green-600 text-slate-950 font-black text-sm shadow-xl shadow-emerald-500/30 hover:scale-[1.02] active:scale-95 transition"
+                    className="game-btn game-btn-emerald w-full py-3.5 rounded-2xl font-display font-bold text-sm tracking-wider uppercase"
                   >
-                    Next Level &rarr;
+                    NEXT MISSION &rarr;
                   </button>
                 )
               ) : (
                 <button
                   onClick={() => setShowVictoryModal(false)}
-                  className="w-full py-3 rounded-2xl bg-cyan-500 text-slate-950 font-black text-sm shadow-xl shadow-cyan-500/30 hover:scale-[1.02] active:scale-95 transition"
+                  className="game-btn game-btn-cyan w-full py-3.5 rounded-2xl font-display font-bold text-sm tracking-wider uppercase"
                 >
-                  All Challenges Completed!
+                  ALL MISSIONS COMPLETED!
                 </button>
               )}
 

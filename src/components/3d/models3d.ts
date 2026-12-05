@@ -62,57 +62,102 @@ export function buildComponent3D(
     group.add(ringMesh);
   }
 
-  // Common shared materials
+  // Common shared materials (polished copper/gold-plated leads & overload glow)
   const leadMetalMat = new THREE.MeshStandardMaterial({
-    color: 0xd1d5db,
-    metalness: 0.9,
-    roughness: 0.2,
+    color: 0xe6b85c,
+    metalness: 0.92,
+    roughness: 0.16,
   });
 
   const charredMat = new THREE.MeshStandardMaterial({
-    color: 0x1f1f1f,
-    roughness: 0.9,
-    metalness: 0.1,
+    color: 0x1a1515,
+    roughness: 0.85,
+    metalness: 0.15,
+    emissive: 0xef4444,
+    emissiveIntensity: 0.38,
   });
+
+  // Red overload hazard ring on ESD mat when component is blown
+  if (isBlown) {
+    const hazardRingGeo = new THREE.RingGeometry(1.15, 1.42, 24);
+    hazardRingGeo.rotateX(-Math.PI / 2);
+    const hazardRingMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.78,
+    });
+    const hazardRing = new THREE.Mesh(hazardRingGeo, hazardRingMat);
+    hazardRing.position.y = 0.035;
+    group.add(hazardRing);
+  }
 
   switch (comp.type) {
     case 'battery': {
-      // 9V Battery Model
+      // Heavy-Duty 9V Power Cell with Charge Indicator Bars & Polarity Collars
       const bodyMat = isBlown
         ? charredMat
-        : new THREE.MeshStandardMaterial({
-            color: 0x1e293b,
-            metalness: 0.5,
-            roughness: 0.35,
+        : new THREE.MeshPhysicalMaterial({
+            color: 0x0f172a,
+            metalness: 0.55,
+            roughness: 0.28,
+            clearcoat: 0.7,
+            clearcoatRoughness: 0.2,
           });
-      const bodyGeo = new THREE.BoxGeometry(2.8, 1.4, 1.6);
+      const bodyGeo = new THREE.BoxGeometry(2.8, 1.4, 1.65);
       const body = new THREE.Mesh(bodyGeo, bodyMat);
       body.position.y = 0.7;
       body.castShadow = true;
       group.add(body);
 
-      // Gold label stripe
       if (!isBlown) {
-        const stripeGeo = new THREE.BoxGeometry(2.82, 0.45, 1.62);
-        const stripeMat = new THREE.MeshStandardMaterial({
-          color: 0xeab308,
-          metalness: 0.7,
-          roughness: 0.3,
+        // Metallic Gold/Amber Energy Band
+        const stripeGeo = new THREE.BoxGeometry(2.84, 0.42, 1.69);
+        const stripeMat = new THREE.MeshPhysicalMaterial({
+          color: 0xf59e0b,
+          metalness: 0.6,
+          roughness: 0.22,
+          clearcoat: 0.6,
         });
         const stripe = new THREE.Mesh(stripeGeo, stripeMat);
-        stripe.position.y = 0.7;
+        stripe.position.y = 0.72;
         group.add(stripe);
+
+        // Glowing Emerald Charge-Level Bars on Top
+        const barMat = new THREE.MeshStandardMaterial({
+          color: 0x34d399,
+          emissive: 0x10b981,
+          emissiveIntensity: 1.2,
+        });
+        [-0.3, 0, 0.3].forEach((bx) => {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.55), barMat);
+          bar.position.set(bx, 1.42, 0);
+          group.add(bar);
+        });
+
+        // Red (+) and Cyan (-) Polarity Collars around Terminals
+        const posCollar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.38, 0.38, 0.08, 16),
+          new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0x991b1b, emissiveIntensity: 0.5 })
+        );
+        posCollar.position.set(0.85, 1.43, 0);
+        const negCollar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.42, 0.42, 0.08, 16),
+          new THREE.MeshStandardMaterial({ color: 0x06b6d4, emissive: 0x155e75, emissiveIntensity: 0.5 })
+        );
+        negCollar.position.set(-0.85, 1.43, 0);
+        group.add(posCollar, negCollar);
       }
 
-      // Snap terminals (+ hexagonal, - circular)
-      const termHexGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.35, 6);
+      // Gold Snap Terminals (+ hexagonal, - circular)
+      const termHexGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.36, 6);
       const termHex = new THREE.Mesh(termHexGeo, leadMetalMat);
-      termHex.position.set(0.7, 1.55, 0);
+      termHex.position.set(0.85, 1.6, 0);
       group.add(termHex);
 
-      const termCupGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.3, 16);
+      const termCupGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.3, 16);
       const termCup = new THREE.Mesh(termCupGeo, leadMetalMat);
-      termCup.position.set(-0.7, 1.55, 0);
+      termCup.position.set(-0.85, 1.58, 0);
       group.add(termCup);
 
       // Lead pins entering table holes
@@ -173,21 +218,31 @@ export function buildComponent3D(
     }
 
     case 'resistor': {
-      // 1/4W Ceramic Resistor Body
+      // 1/4W Axial Ceramic Resistor Body with Bulbous End-Caps
       const bands = getResistorColorBands(comp.properties.resistance);
-      const bodyColor = isBlown ? 0x222222 : 0xd6c29a; // warm ceramic beige
-      const bodyMat = new THREE.MeshStandardMaterial({
+      const bodyColor = isBlown ? 0x222222 : 0xe3cfab; // warm ceramic beige
+      const bodyMat = new THREE.MeshPhysicalMaterial({
         color: bodyColor,
-        roughness: 0.6,
-        metalness: 0.1,
+        roughness: 0.38,
+        metalness: 0.08,
+        clearcoat: isBlown ? 0 : 0.45,
       });
 
-      const bodyGeo = new THREE.CylinderGeometry(0.36, 0.36, 1.6, 16);
+      const bodyGeo = new THREE.CylinderGeometry(0.35, 0.35, 1.45, 20);
       bodyGeo.rotateZ(Math.PI / 2);
       const body = new THREE.Mesh(bodyGeo, bodyMat);
       body.position.y = 0.4;
       body.castShadow = true;
       group.add(body);
+
+      // Rounded Ceramic End-Caps
+      [-0.72, 0.72].forEach((cx) => {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.41, 16, 14), bodyMat);
+        cap.scale.set(0.65, 1, 1);
+        cap.position.set(cx, 0.4, 0);
+        cap.castShadow = true;
+        group.add(cap);
+      });
 
       // Resistor Color Bands
       if (!isBlown) {
@@ -350,11 +405,23 @@ export function buildComponent3D(
       rim.position.y = 0.22;
       group.add(rim);
 
-      // Real 3D PointLight emission in the 3D scene!
+      // Real 3D PointLight emission + ESD mat halo in the 3D scene!
       if (isLit) {
-        const ledLight = new THREE.PointLight(baseHex, 1.5 * intensity, 6);
-        ledLight.position.set(0, 1.1, 0);
+        const ledLight = new THREE.PointLight(baseHex, 1.8 * intensity, 7);
+        ledLight.position.set(0, 1.15, 0);
         group.add(ledLight);
+
+        const haloGeo = new THREE.RingGeometry(0.46, 0.92, 24);
+        haloGeo.rotateX(-Math.PI / 2);
+        const haloMat = new THREE.MeshBasicMaterial({
+          color: baseHex,
+          transparent: true,
+          opacity: Math.min(0.65, 0.25 + intensity * 0.2),
+          side: THREE.DoubleSide,
+        });
+        const halo = new THREE.Mesh(haloGeo, haloMat);
+        halo.position.y = 0.04;
+        group.add(halo);
       }
 
       group.add(createLeadPin(-1, 0), createLeadPin(1, 0));
@@ -397,11 +464,16 @@ export function buildComponent3D(
       box.position.y = 0.3;
       group.add(box);
 
-      // Threaded metallic collar
+      // Threaded metallic collar + hex nut + status LED on switch housing
       const collarGeo = new THREE.CylinderGeometry(0.3, 0.3, 0.3, 16);
       const collar = new THREE.Mesh(collarGeo, leadMetalMat);
       collar.position.y = 0.7;
       group.add(collar);
+
+      const nutGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.1, 6);
+      const nut = new THREE.Mesh(nutGeo, leadMetalMat);
+      nut.position.y = 0.62;
+      group.add(nut);
 
       // Flippable lever: tilts forward if closed (ON) or backward if open (OFF)
       const isClosed = comp.properties.closed ?? false;
@@ -690,19 +762,19 @@ export function buildComponent3D(
  * Creates a metal through-hole lead pin inserting into the breadboard/PCB
  */
 function createLeadPin(offsetX: number, offsetZ: number): THREE.Mesh {
-  const pinGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.3, 8);
+  const pinGeo = new THREE.CylinderGeometry(0.065, 0.065, 0.32, 10);
   const pinMat = new THREE.MeshStandardMaterial({
-    color: 0xd4af37, // gold/silver contact pin
-    metalness: 0.9,
-    roughness: 0.2,
+    color: 0xf0c45c, // gold-plated contact pin
+    metalness: 0.94,
+    roughness: 0.15,
   });
   const pin = new THREE.Mesh(pinGeo, pinMat);
-  pin.position.set(offsetX, 0.15, offsetZ);
+  pin.position.set(offsetX, 0.16, offsetZ);
   return pin;
 }
 
 /**
- * Helper to build bent resistor/diode wire leads
+ * Helper to build bent resistor/diode copper-tinned wire leads
  */
 function createBentLead(
   p1: [number, number, number],
@@ -715,8 +787,12 @@ function createBentLead(
   curve.add(line1);
   curve.add(line2);
 
-  const tubeGeo = new THREE.TubeGeometry(curve, 16, 0.035, 6, false);
-  const tubeMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.9, roughness: 0.2 });
+  const tubeGeo = new THREE.TubeGeometry(curve, 16, 0.038, 8, false);
+  const tubeMat = new THREE.MeshStandardMaterial({
+    color: 0xd99b66, // warm copper-gold lead
+    metalness: 0.92,
+    roughness: 0.18,
+  });
   return new THREE.Mesh(tubeGeo, tubeMat);
 }
 
@@ -728,25 +804,28 @@ export function buildWire3D(
   fromPos: { x: number; y: number },
   toPos: { x: number; y: number },
   sim: SimulationResult
-): { tube: THREE.Mesh; pulseGroup: THREE.Group } {
+): { tube: THREE.Group; pulseGroup: THREE.Group } {
   const current = sim.branchCurrents.get(wire.id) ?? wire.current ?? 0;
-  const isOverheating = wire.isOverheating || sim.hasShortCircuit && Math.abs(current) > 1.5;
+  const isOverheating = wire.isOverheating || (sim.hasShortCircuit && Math.abs(current) > 1.5);
 
-  // 3D coordinates
-  const pStart = new THREE.Vector3(fromPos.x, 0.1, fromPos.y);
-  const pEnd = new THREE.Vector3(toPos.x, 0.1, toPos.y);
-  const dist = pStart.distanceTo(pEnd);
+  const wireGroup = new THREE.Group();
+  wireGroup.name = `wire_${wire.id}`;
+
+  // 3D coordinates (plug tops sit at y = 0.52 above the ESD mat)
+  const pPinStart = new THREE.Vector3(fromPos.x, 0.52, fromPos.y);
+  const pPinEnd = new THREE.Vector3(toPos.x, 0.52, toPos.y);
+  const dist = pPinStart.distanceTo(pPinEnd);
 
   // Natural catenary / parabolic arch height in 3D
-  const archHeight = Math.min(3.5, 0.6 + dist * 0.25);
+  const archHeight = Math.min(3.8, 0.95 + dist * 0.25);
   const pMid = new THREE.Vector3(
-    (pStart.x + pEnd.x) / 2,
+    (pPinStart.x + pPinEnd.x) / 2,
     archHeight,
-    (pStart.z + pEnd.z) / 2
+    (pPinStart.z + pPinEnd.z) / 2
   );
 
-  const curve = new THREE.QuadraticBezierCurve3(pStart, pMid, pEnd);
-  const tubeGeo = new THREE.TubeGeometry(curve, 32, 0.08, 8, false);
+  const curve = new THREE.QuadraticBezierCurve3(pPinStart, pMid, pPinEnd);
+  const tubeGeo = new THREE.TubeGeometry(curve, 32, 0.085, 10, false);
 
   // Wire color & material
   const wireColor = isOverheating ? 0xff3b30 : parseInt(wire.color.replace('#', '0x'), 16) || 0x3b82f6;
@@ -758,36 +837,83 @@ export function buildWire3D(
     emissiveIntensity: isOverheating ? 0.9 : 0,
   });
 
-  const tube = new THREE.Mesh(tubeGeo, wireMat);
-  tube.name = `wire_${wire.id}`;
-  tube.castShadow = true;
+  const cableMesh = new THREE.Mesh(tubeGeo, wireMat);
+  cableMesh.castShadow = true;
+  wireGroup.add(cableMesh);
+
+  // Molded 3D Jumper / Banana Plugs at both ends!
+  const plugPinMat = new THREE.MeshStandardMaterial({
+    color: 0xf0c45c,
+    metalness: 0.94,
+    roughness: 0.16,
+  });
+  const plugBootMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.5,
+    metalness: 0.3,
+  });
+
+  [
+    { x: fromPos.x, z: fromPos.y },
+    { x: toPos.x, z: toPos.y },
+  ].forEach((pt) => {
+    const plug = new THREE.Group();
+    plug.position.set(pt.x, 0, pt.z);
+
+    // Gold conductive pin entering socket
+    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.24, 10), plugPinMat);
+    pin.position.y = 0.12;
+    plug.add(pin);
+
+    // Colored insulated grip barrel
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.32, 12), wireMat);
+    grip.position.y = 0.34;
+    grip.castShadow = true;
+    plug.add(grip);
+
+    // Dark strain-relief collar
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.12, 12), plugBootMat);
+    collar.position.y = 0.52;
+    plug.add(collar);
+
+    wireGroup.add(plug);
+  });
 
   // Flowing glowing electrical charge pulses in 3D!
   const pulseGroup = new THREE.Group();
   pulseGroup.name = `wire_pulse_${wire.id}`;
 
-  if (Math.abs(current) > 0.0001) {
-    const pulseGeo = new THREE.SphereGeometry(0.12, 8, 8);
+  const absCurrent = Math.abs(current);
+  if (absCurrent > 0.0001) {
+    const pulseColor = absCurrent > 1.5 ? 0xef4444 : absCurrent > 0.4 ? 0xfbbf24 : 0x38bdf8;
+    const pulseGeo = new THREE.SphereGeometry(0.11, 10, 10);
     const pulseMat = new THREE.MeshBasicMaterial({
-      color: 0x67e8f9,
+      color: 0xffffff,
+    });
+    const haloGeo = new THREE.SphereGeometry(0.21, 10, 10);
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: pulseColor,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.52,
     });
 
-    // 2 pulse sprites travelling along the wire curve
-    const pulseCount = Math.max(1, Math.min(4, Math.floor(dist / 3)));
+    // Multiple glowing electron pulses travelling along the wire curve
+    const pulseCount = Math.max(2, Math.min(6, Math.floor(dist / 2.2)));
     for (let i = 0; i < pulseCount; i++) {
-      const pMesh = new THREE.Mesh(pulseGeo, pulseMat);
-      pMesh.userData = {
-        progress: (i / pulseCount),
-        speed: Math.sign(current) * Math.max(0.2, Math.min(2.0, Math.abs(current) * 2.5)),
+      const pNode = new THREE.Group();
+      const coreMesh = new THREE.Mesh(pulseGeo, pulseMat);
+      const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+      pNode.add(haloMesh, coreMesh);
+      pNode.userData = {
+        progress: i / pulseCount,
+        speed: Math.sign(current) * Math.max(0.35, Math.min(2.6, Math.log10(absCurrent * 1000 + 1) * 0.9)),
         curve,
       };
-      const pt = curve.getPoint(pMesh.userData.progress);
-      pMesh.position.copy(pt);
-      pulseGroup.add(pMesh);
+      const pt = curve.getPoint(pNode.userData.progress);
+      pNode.position.copy(pt);
+      pulseGroup.add(pNode);
     }
   }
 
-  return { tube, pulseGroup };
+  return { tube: wireGroup, pulseGroup };
 }

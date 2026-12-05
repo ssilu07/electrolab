@@ -7,6 +7,9 @@ import { adService } from '../services/adService';
 import { billingService } from '../services/billingService';
 import { notificationService } from '../services/notificationService';
 import { useI18n } from '../services/i18nService';
+import { gameProgressService, getLevelFromXp, GameProgressState } from '../services/gameProgressService';
+import { CHALLENGE_LEVELS } from '../data/challenges';
+import { ComponentIcon3D } from './icons3d/ComponentIcon3D';
 import {
   Play,
   Pause,
@@ -29,6 +32,9 @@ import {
   BellRing,
   Globe,
   GraduationCap,
+  Zap,
+  Trophy,
+  Vibrate,
 } from 'lucide-react';
 
 export type MainNavScreen = 'circuit' | 'instruments' | '3d' | 'challenges' | 'real_lab' | 'presets';
@@ -73,6 +79,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectGlassTheme,
   isSimulating,
   onToggleSimulate,
+  gameMode,
+  currentLevelIndex,
   willItBlow,
   onToggleWillItBlow,
   isMuted,
@@ -96,6 +104,18 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(() => notificationService.isEnabled());
   const [testNotifSending, setTestNotifSending] = useState(false);
+  const [progress, setProgress] = useState<GameProgressState>(() => gameProgressService.getState());
+
+  useEffect(() => {
+    NativeBridge.hapticsEnabled = progress.hapticsEnabled;
+    return gameProgressService.subscribe((next) => {
+      setProgress(next);
+      NativeBridge.hapticsEnabled = next.hapticsEnabled;
+    });
+  }, []);
+
+  const levelInfo = getLevelFromXp(progress.xp);
+  const activeChallenge = CHALLENGE_LEVELS[currentLevelIndex];
 
   useEffect(() => {
     adService.setOverlayOpen('settings_drawer', settingsOpen).catch(() => {});
@@ -126,61 +146,116 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <>
-      <header className="fixed top-0 left-0 right-0 z-30 h-14 bg-slate-950/80 backdrop-blur-2xl border-b border-white/10 px-2 sm:px-4 md:px-5 flex items-center justify-between gap-1.5 font-sans select-none shadow-[0_4px_30px_rgba(0,0,0,0.6)] overflow-hidden">
-        {/* Brand & Subtitle */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-cyan-400 via-sky-500 to-blue-600 flex items-center justify-center text-slate-950 shadow-lg shadow-cyan-500/30 shrink-0">
-            <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="font-extrabold text-xs sm:text-sm tracking-wide sm:tracking-wider text-white flex items-center gap-1 leading-none truncate">
-              <span>Electro<span className="text-cyan-400">Lab</span></span>
-              {isPro ? (
-                <span className="hidden sm:flex text-[9px] px-1.5 py-0.5 rounded-md bg-gradient-to-r from-amber-500/20 to-yellow-500/20 text-amber-300 font-mono border border-amber-500/40 ml-0.5 items-center gap-0.5 shrink-0">
-                  <Crown className="w-2.5 h-2.5 text-amber-400" />
-                  <span>PRO</span>
-                </span>
-              ) : (
-                <button
-                  onClick={onOpenProModal}
-                  className="hidden sm:flex text-[9px] px-1.5 py-0.5 rounded-md bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-black font-mono ml-0.5 transition shadow-sm shadow-amber-500/30 items-center gap-0.5 animate-pulse shrink-0"
-                >
-                  <Crown className="w-2.5 h-2.5 fill-slate-950" />
-                  <span>PRO OFFER</span>
-                </button>
-              )}
+      <header
+        style={{ paddingTop: 'max(6px, env(safe-area-inset-top, 0px))' }}
+        className="fixed top-0 left-0 right-0 z-30 px-2 sm:px-4 pb-1.5 flex items-center justify-between gap-1.5 font-sans select-none pointer-events-none"
+      >
+        {/* Left Floating Game HUD Pills: Brand + Level/XP + Sparks + Active Mission */}
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 pointer-events-auto">
+          {/* Brand Pill */}
+          <div className="game-pill rounded-2xl px-2 py-1 sm:px-2.5 sm:py-1.5 flex items-center gap-1.5 shrink-0">
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-cyan-500/25 via-sky-500/20 to-blue-600/30 border border-cyan-400/40 flex items-center justify-center shrink-0 overflow-hidden">
+              <ComponentIcon3D type="battery" size={26} interactive={false} />
+            </div>
+            <h1 className="font-display font-bold text-xs sm:text-sm tracking-wider text-white leading-none hidden sm:block">
+              Electro<span className="text-cyan-400">Lab</span> <span className="text-[10px] text-cyan-400">3D</span>
             </h1>
-            <span className="text-[8px] sm:text-[9px] font-mono text-slate-400 tracking-wider mt-0.5 uppercase hidden md:block">
-              Circuit Creator & Simulator
+          </div>
+
+          {/* Player Level / XP Bar Pill */}
+          <div
+            className="game-pill rounded-2xl px-2 sm:px-2.5 py-1 flex items-center gap-2 shrink-0"
+            title={`Level ${levelInfo.level} • ${levelInfo.currentLevelXp}/${levelInfo.nextLevelXp} XP`}
+          >
+            <div className="px-1.5 py-0.5 rounded-lg bg-gradient-to-b from-cyan-400 to-sky-600 text-slate-950 font-display font-bold text-[10px] sm:text-[11px] leading-none shadow-sm">
+              LVL {levelInfo.level}
+            </div>
+            <div className="hidden xs:flex flex-col w-14 sm:w-20">
+              <div className="flex items-center justify-between text-[9px] font-mono text-cyan-300 leading-none mb-0.5">
+                <span>XP</span>
+                <span>{levelInfo.currentLevelXp}/{levelInfo.nextLevelXp}</span>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-slate-950/90 border border-white/10 overflow-hidden">
+                <div
+                  style={{ width: `${Math.max(8, levelInfo.progressPct)}%` }}
+                  className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 shadow-[0_0_8px_rgba(34,211,238,0.8)] transition-all duration-500"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Sparks / Coins Counter Pill */}
+          <div
+            className="game-pill rounded-2xl px-2 sm:px-2.5 py-1 flex items-center gap-1 border-amber-400/35 shrink-0"
+            title="Sparks Earned"
+          >
+            <Zap className="w-3.5 h-3.5 text-amber-400 fill-amber-400 drop-shadow-[0_0_6px_rgba(251,191,36,0.75)]" />
+            <span className="font-display font-bold text-xs sm:text-sm text-amber-300 leading-none">
+              {progress.sparks}
             </span>
           </div>
+
+          {/* Active Challenge Status Pill */}
+          <button
+            onClick={() => {
+              soundFX.playClick(1.15);
+              NativeBridge.haptic('light');
+              onSelectScreen('challenges');
+            }}
+            className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-2xl text-[11px] font-bold transition active:translate-y-0.5 shrink-0 ${
+              gameMode === 'challenge' || activeScreen === 'challenges'
+                ? 'game-btn game-btn-emerald'
+                : 'game-pill text-slate-200 hover:text-cyan-300 hover:border-cyan-400/45'
+            }`}
+            title="Open Mission Challenges"
+          >
+            <Trophy className="w-3.5 h-3.5 shrink-0" />
+            <span className="font-display tracking-wide truncate max-w-[130px]">
+              {gameMode === 'challenge' && activeChallenge
+                ? `M${currentLevelIndex + 1}: ${activeChallenge.title}`
+                : 'Missions'}
+            </span>
+          </button>
         </div>
 
-        {/* Right Action Buttons */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          {/* Prominent Green SIMULATE / RUN Button */}
+        {/* Right Floating Action Pills */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 pointer-events-auto">
+          {/* Tactile 3D SIMULATE / LIVE Power Button */}
           <button
             onClick={handleSimToggle}
-            className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl font-bold text-[11px] sm:text-xs transition duration-200 active:scale-95 shadow-lg shrink-0 ${
-              isSimulating
-                ? 'bg-gradient-to-r from-emerald-500 to-green-600 text-slate-950 shadow-emerald-500/30 ring-1 ring-emerald-400/50'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700'
+            className={`game-btn flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-2xl font-display font-bold text-[11px] sm:text-xs shrink-0 ${
+              isSimulating ? 'game-btn-emerald' : 'game-btn-slate'
             }`}
             title="Toggle Live Simulation (Spacebar)"
           >
             {isSimulating ? (
               <>
                 <Pause className="w-3.5 h-3.5 fill-current shrink-0" />
-                <span className="tracking-wide hidden sm:inline">{t.simulating}</span>
-                <span className="tracking-wide sm:hidden">Live</span>
+                <span className="tracking-wider hidden sm:inline uppercase">{t.simulating}</span>
+                <span className="tracking-wider sm:hidden uppercase">Live</span>
               </>
             ) : (
               <>
                 <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-                <span className="tracking-wide hidden sm:inline">{t.simulate}</span>
-                <span className="tracking-wide sm:hidden">Run</span>
+                <span className="tracking-wider hidden sm:inline uppercase">{t.simulate}</span>
+                <span className="tracking-wider sm:hidden uppercase">Run</span>
               </>
             )}
+          </button>
+
+          {/* Sound & Haptics Quick Toggle */}
+          <button
+            onClick={() => {
+              onToggleMute();
+              NativeBridge.haptic('light');
+            }}
+            className={`game-btn p-1.5 sm:p-2 rounded-2xl shrink-0 ${
+              isMuted ? 'game-btn-slate text-rose-400' : 'game-btn-slate text-cyan-300'
+            }`}
+            title={isMuted ? 'Unmute Sound FX' : 'Mute Sound FX'}
+            aria-label="Toggle Sound FX"
+          >
+            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
 
           {/* Quick Save / Presets */}
@@ -190,29 +265,27 @@ export const TopBar: React.FC<TopBarProps> = ({
               NativeBridge.haptic('light');
               onOpenPresets();
             }}
-            className="p-1.5 sm:p-2 glass-button rounded-xl text-slate-300 hover:text-white transition shrink-0"
+            className="game-btn game-btn-slate p-1.5 sm:p-2 rounded-2xl text-cyan-300 shrink-0"
             title="Load Presets & Examples"
           >
-            <FolderOpen className="w-4 h-4 text-cyan-400" />
+            <FolderOpen className="w-4 h-4" />
           </button>
 
           {/* Real-time Oscilloscope (DSO) Quick Toggle */}
-          {onToggleOscilloscope && activeScreen === 'circuit' && (
+          {onToggleOscilloscope && (activeScreen === 'circuit' || activeScreen === '3d') && (
             <button
               onClick={() => {
                 soundFX.playClick();
                 NativeBridge.haptic('light');
                 onToggleOscilloscope();
               }}
-              className={`p-1.5 sm:px-2 sm:py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm shrink-0 ${
-                oscilloscopeOpen
-                  ? 'bg-amber-500/25 text-amber-300 border border-amber-400/70 shadow-amber-500/20'
-                  : 'glass-button text-slate-300 hover:text-white'
+              className={`game-btn p-1.5 sm:px-2.5 sm:py-1.5 rounded-2xl text-xs font-bold flex items-center gap-1 shrink-0 ${
+                oscilloscopeOpen ? 'game-btn-amber' : 'game-btn-slate text-slate-300'
               }`}
               title="Toggle Live Oscilloscope (Key: O)"
             >
-              <Activity className={`w-3.5 h-3.5 ${oscilloscopeOpen ? 'text-amber-400 animate-pulse' : 'text-slate-400'}`} />
-              <span className="hidden sm:inline text-[11px] font-mono">DSO</span>
+              <Activity className={`w-3.5 h-3.5 ${oscilloscopeOpen ? 'animate-pulse' : 'text-amber-400'}`} />
+              <span className="hidden sm:inline text-[11px] font-display">DSO</span>
             </button>
           )}
 
@@ -223,10 +296,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               NativeBridge.haptic('light');
               onOpenShare();
             }}
-            className="p-2 glass-button rounded-xl text-slate-300 hover:text-white transition hidden md:flex shrink-0"
+            className="game-btn game-btn-slate p-2 rounded-2xl text-sky-400 hidden md:flex shrink-0"
             title="Share & Export Circuit"
           >
-            <Share2 className="w-4 h-4 text-sky-400" />
+            <Share2 className="w-4 h-4" />
           </button>
 
           {/* Pro Unlock Pill Button */}
@@ -236,16 +309,14 @@ export const TopBar: React.FC<TopBarProps> = ({
               NativeBridge.haptic('light');
               if (onOpenProModal) onOpenProModal();
             }}
-            className={`px-2 sm:px-2.5 py-1.5 rounded-xl transition flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-bold shrink-0 ${
-              isPro
-                ? 'bg-amber-500/15 border border-amber-500/30 text-amber-300'
-                : 'bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-black shadow-md shadow-amber-500/30 border border-yellow-200 active:scale-95 animate-pulse'
+            className={`game-btn px-2 sm:px-2.5 py-1.5 rounded-2xl flex items-center gap-1 text-[11px] sm:text-xs font-display font-bold shrink-0 ${
+              isPro ? 'game-btn-slate text-amber-300 border-amber-500/40' : 'game-btn-amber'
             }`}
             title={isPro ? 'ElectroLab Pro Active' : billingService.isIndia ? 'Upgrade to ElectroLab Pro (70% OFF)' : 'Upgrade to ElectroLab Pro'}
           >
             <Crown className={`w-3.5 h-3.5 shrink-0 ${isPro ? 'text-amber-400' : 'fill-slate-950 text-slate-950'}`} />
             <span className="sm:hidden">PRO</span>
-            <span className="hidden sm:inline">{isPro ? 'PRO' : billingService.isIndia ? 'PRO (₹99)' : 'PRO ($9.99)'}</span>
+            <span className="hidden sm:inline">{isPro ? 'PRO' : billingService.isIndia ? 'PRO ₹99' : 'PRO'}</span>
           </button>
 
           {/* Settings / Menu Button */}
@@ -255,7 +326,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               NativeBridge.haptic('light');
               setSettingsOpen(!settingsOpen);
             }}
-            className="p-1.5 sm:p-2 glass-button rounded-xl text-slate-300 hover:text-white transition shrink-0"
+            className="game-btn game-btn-slate p-1.5 sm:p-2 rounded-2xl text-slate-200 shrink-0"
             title="App Settings & Safety Controls"
             aria-label="App Settings & Safety Controls"
           >
@@ -397,6 +468,27 @@ export const TopBar: React.FC<TopBarProps> = ({
                 className={`w-10 h-5 rounded-full p-0.5 transition ${!isMuted ? 'bg-cyan-500' : 'bg-slate-700'}`}
               >
                 <div className={`w-4 h-4 rounded-full bg-white transition-transform ${!isMuted ? 'translate-x-5' : 'translate-x-0'}`} />
+              </button>
+            </div>
+
+            {/* Haptic Feedback Toggle */}
+            <div className="flex items-center justify-between p-2.5 rounded-2xl bg-slate-900/60 border border-white/5">
+              <div className="flex items-center gap-2">
+                <Vibrate className={`w-4 h-4 ${progress.hapticsEnabled ? 'text-emerald-400' : 'text-slate-500'}`} />
+                <div>
+                  <span className="text-xs font-bold text-white block">Tactile Haptics</span>
+                  <span className="text-[10px] text-slate-400">Vibration on snap, switch &amp; overload</span>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  const next = gameProgressService.toggleHaptics();
+                  NativeBridge.hapticsEnabled = next;
+                  if (next) NativeBridge.haptic('medium');
+                }}
+                className={`w-10 h-5 rounded-full p-0.5 transition ${progress.hapticsEnabled ? 'bg-emerald-500' : 'bg-slate-700'}`}
+              >
+                <div className={`w-4 h-4 rounded-full bg-white transition-transform ${progress.hapticsEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
               </button>
             </div>
 

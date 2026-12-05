@@ -49,6 +49,7 @@ import { playStoreService } from './services/playStoreService';
 import { notificationService } from './services/notificationService';
 import { ToastContainer } from './components/Toast';
 import { NativeBridge } from './utils/nativeBridge';
+import { gameProgressService } from './services/gameProgressService';
 import {
   ZoomIn,
   ZoomOut,
@@ -105,10 +106,10 @@ export function App() {
   const rendererRef = useRef<CanvasRenderer>(new CanvasRenderer());
   const particleSystemRef = useRef<ParticleSystem>(new ParticleSystem());
 
-  // Application State
-  const [activeScreen, setActiveScreen] = useState<MainNavScreen>('circuit');
+  // Application State (Full 3D Lab Mode by Default)
+  const [activeScreen, setActiveScreen] = useState<MainNavScreen>('3d');
   const [activeCanvasTool, setActiveCanvasTool] = useState<'select' | 'wire' | 'probe' | 'pan'>('select');
-  const [viewMode, setViewMode] = useState<ViewMode>('workbench');
+  const [viewMode, setViewMode] = useState<ViewMode>('3d');
   const [glassTheme, setGlassTheme] = useState<GlassTheme>(() => {
     return (localStorage.getItem('electrolab_glass_theme') as GlassTheme) || 'cyber';
   });
@@ -147,6 +148,27 @@ export function App() {
   const [isPro, setIsPro] = useState<boolean>(billingService.isPro);
   const [bannerSafeOffset, setBannerSafeOffset] = useState<number>(() => adService.getBannerMetrics().safeOffset);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
+  const [floatingPopups, setFloatingPopups] = useState<
+    { id: string; text: string; x: number; y: number; tone: 'xp' | 'sparks' | 'danger' }[]
+  >([]);
+  const [isScreenShaking, setIsScreenShaking] = useState<boolean>(false);
+
+  const spawnFloatingPopup = useCallback(
+    (text: string, screenX: number, screenY: number, tone: 'xp' | 'sparks' | 'danger' = 'xp') => {
+      const id = `fp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      setFloatingPopups((prev) => [...prev.slice(-6), { id, text, x: screenX, y: screenY, tone }]);
+      setTimeout(() => {
+        setFloatingPopups((prev) => prev.filter((p) => p.id !== id));
+      }, 1400);
+    },
+    []
+  );
+
+  const triggerScreenShake = useCallback(() => {
+    setIsScreenShaking(false);
+    requestAnimationFrame(() => setIsScreenShaking(true));
+    setTimeout(() => setIsScreenShaking(false), 420);
+  }, []);
 
   // Camera Pan & Zoom (responsive for mobile & desktop)
   const initialCam = getResponsiveCamera(tutorialActive);
@@ -601,7 +623,7 @@ export function App() {
       setGameMode('sandbox');
     } else if (screen === 'challenges') {
       setGameMode('challenge');
-      setViewMode('workbench');
+      setViewMode('3d');
     } else if (screen === 'presets') {
       setShowPresetsModal(true);
     }
@@ -726,10 +748,12 @@ export function App() {
         if (newlyBlown.length > 0) {
           soundFX.playExplosion();
           NativeBridge.haptic('explode');
+          triggerScreenShake();
           for (const blownId of newlyBlown) {
             const comp = components.find((c) => c.id === blownId);
             if (comp) {
               particleSystemRef.current.triggerExplosion(comp.x * gridSize, comp.y * gridSize);
+              spawnFloatingPopup('OVERLOAD!', comp.x * gridSize * zoom + pan.x, comp.y * gridSize * zoom + pan.y - 24, 'danger');
               const reason = solverRef.current.getBlownReason(blownId) || 'Overcurrent explosion';
               addToast(
                 'danger',
@@ -750,7 +774,10 @@ export function App() {
         if (sim.hasShortCircuit && !prevShortCircuitRef.current) {
           prevShortCircuitRef.current = true;
           soundFX.startBurn();
-          NativeBridge.haptic('warning');
+          NativeBridge.haptic('explode');
+          particleSystemRef.current.addTrauma(0.65);
+          triggerScreenShake();
+          spawnFloatingPopup('SHORT CIRCUIT!', window.innerWidth / 2, window.innerHeight / 2 - 40, 'danger');
           addToast('warning', '⚠️ Short-Circuit Alert', 'Excessive branch current detected! Wires overheating.');
         } else if (!sim.hasShortCircuit && prevShortCircuitRef.current) {
           prevShortCircuitRef.current = false;
@@ -1303,7 +1330,10 @@ export function App() {
 
     setComponents((prev) => [...prev, newComp]);
     setSelectedComponentId(newComp.id);
+    soundFX.playClick(1.4);
     NativeBridge.haptic('medium');
+    gameProgressService.awardActionXp(5, 2);
+    spawnFloatingPopup('+5 XP', gx * gridSize * zoom + pan.x, gy * gridSize * zoom + pan.y - 20, 'xp');
     addToast('info', 'Component Added', `Placed ${meta.name} at (${gx}, ${gy}).`);
   };
 
@@ -1326,11 +1356,13 @@ export function App() {
       setWires((prev) => [...prev, newWire]);
       soundFX.playConnect();
       NativeBridge.haptic('success');
+      gameProgressService.awardActionXp(10, 5);
+      spawnFloatingPopup('+10 XP', window.innerWidth / 2, window.innerHeight / 2 - 30, 'sparks');
       addToast('success', 'Wire Connected', `Linked ${fromPinId.split(':')[1]} ➔ ${toPinId.split(':')[1]}`);
     } else {
       addToast('info', 'Already Connected', 'Wire already exists between these pins.');
     }
-  }, [wires, addToast]);
+  }, [wires, addToast, spawnFloatingPopup]);
 
   const handleRotateComponent = (id: string) => {
     NativeBridge.haptic('light');
@@ -1469,10 +1501,17 @@ export function App() {
     } catch {}
   };
 
-  // Safe simulation toggle with natural break ad trigger
+  // Safe simulation toggle with natural break ad trigger & power-up audio juice
   const handleToggleSimulate = () => {
     setIsSimulating((prev) => {
       const next = !prev;
+      if (next) {
+        soundFX.playPowerUp();
+        NativeBridge.haptic('medium');
+      } else {
+        soundFX.playClick(0.8);
+        NativeBridge.haptic('light');
+      }
       adService.triggerNaturalBreakInterstitial('toggle_simulation').catch(() => {});
       return next;
     });
@@ -1522,7 +1561,7 @@ export function App() {
   const currentChallenge = CHALLENGE_LEVELS[currentLevelIndex];
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#050811] text-slate-100 font-sans select-none">
+    <div className={`relative w-screen h-screen overflow-hidden bg-[#050811] text-slate-100 font-sans select-none ${isScreenShaking ? 'animate-screen-shake' : ''}`}>
       {/* Top Cyber Command Bar */}
       <TopBar
         activeScreen={activeScreen}
@@ -1589,7 +1628,7 @@ export function App() {
             onOpenProModal={() => setShowProModal(true)}
           />
         </div>
-      ) : activeScreen === '3d' || (activeScreen === 'circuit' && viewMode === '3d') ? (
+      ) : activeScreen === '3d' || viewMode === '3d' ? (
         <Lab3DView
           components={components}
           wires={wires}
@@ -1899,9 +1938,8 @@ export function App() {
         </div>
       )}
 
-      {/* Docked Live Split Meter & Component Card (Image 1 Clean Lab Dashboard) */}
-      {activeScreen === 'circuit' &&
-        viewMode !== '3d' &&
+      {/* Docked Live Split Meter & Component Card (Active in 2D & 3D Workbench) */}
+      {(activeScreen === 'circuit' || activeScreen === '3d') &&
         !tutorialActive &&
         !multimeter.enabled &&
         !oscilloscope.enabled && (
@@ -1918,7 +1956,7 @@ export function App() {
         )}
 
       {/* Interactive Bottom Component Drawer */}
-      {(activeScreen === 'circuit' || (activeScreen === '3d' && gameMode === 'sandbox')) && (
+      {(activeScreen === 'circuit' || activeScreen === '3d' || activeScreen === 'challenges') && (
         <ComponentDrawer
           onSpawnComponent={handleSpawnComponent}
           isPro={isPro}
@@ -1943,7 +1981,7 @@ export function App() {
       )}
 
       {/* Digital Multimeter (DMM) floating widget on canvas */}
-      {multimeter.enabled && activeScreen === 'circuit' && (
+      {multimeter.enabled && (activeScreen === 'circuit' || activeScreen === '3d') && (
         <Multimeter
           state={multimeter}
           simulation={simResult}
@@ -1953,7 +1991,7 @@ export function App() {
       )}
 
       {/* Real-Time Digital Oscilloscope (DSO) floating widget on canvas */}
-      {oscilloscope.enabled && activeScreen === 'circuit' && (
+      {oscilloscope.enabled && (activeScreen === 'circuit' || activeScreen === '3d') && (
         <Oscilloscope
           state={oscilloscope}
           simulation={simResult}
@@ -2089,6 +2127,25 @@ export function App() {
         onComplete={handleCompleteTutorial}
         onSkip={handleSkipTutorial}
       />
+
+      {/* Floating +XP / OVERLOAD! Game Popups over the Circuit */}
+      <div className="fixed inset-0 z-40 pointer-events-none overflow-hidden">
+        {floatingPopups.map((p) => (
+          <div
+            key={p.id}
+            style={{ left: `${p.x}px`, top: `${p.y}px` }}
+            className={`absolute animate-float-popup font-display font-bold text-sm sm:text-base tracking-wider px-2.5 py-0.5 rounded-full shadow-lg border ${
+              p.tone === 'danger'
+                ? 'bg-red-600/90 text-white border-red-300 shadow-red-500/50'
+                : p.tone === 'sparks'
+                ? 'bg-amber-400/95 text-slate-950 border-yellow-200 shadow-amber-500/50'
+                : 'bg-cyan-400/95 text-slate-950 border-cyan-200 shadow-cyan-500/50'
+            }`}
+          >
+            {p.text}
+          </div>
+        ))}
+      </div>
 
       {/* Cyber Toast Notifications Container */}
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

@@ -48,11 +48,11 @@ export const BottomNav3D: React.FC<BottomNav3DProps> = ({
 
   return (
     <nav
-      style={{ bottom: 'calc(var(--ad-banner-height, 0px) + 10px)' }}
+      style={{ bottom: 'calc(var(--ad-banner-height, 0px) + max(8px, env(safe-area-inset-bottom, 0px)))' }}
       className="fixed left-1/2 -translate-x-1/2 z-40 max-w-[98vw] pointer-events-auto select-none font-sans transition-[bottom] duration-200"
     >
-      {/* 3D Floating Glassmorphic Dock Container */}
-      <div className="relative p-1.5 sm:p-2 rounded-2xl sm:rounded-3xl bg-gradient-to-b from-slate-900/95 via-[#0b101d]/98 to-[#04060d]/98 backdrop-blur-2xl border-t border-white/25 border-x border-white/10 border-b border-black/90 shadow-[0_16px_45px_rgba(0,0,0,0.85),0_6px_18px_rgba(0,0,0,0.65),inset_0_1px_1px_rgba(255,255,255,0.22),inset_0_-2px_4px_rgba(0,0,0,0.85)] flex items-center justify-center gap-1 sm:gap-2">
+      {/* 3D Tactile Carbon-Slate Dock Container */}
+      <div className="relative p-1.5 sm:p-2 rounded-2xl sm:rounded-3xl bg-gradient-to-b from-[#131d33]/95 via-[#0b1120]/98 to-[#050811]/98 backdrop-blur-2xl border border-white/15 border-b-[5px] border-b-black/95 shadow-[0_16px_45px_rgba(0,0,0,0.88),inset_0_1px_0_rgba(255,255,255,0.22)] flex items-center justify-center gap-1 sm:gap-2">
         {items.map((item) => {
           const Icon = item.icon;
           const isItemActive = activeScreen === item.id || (item.id === 'real_lab' && isRealLabActive);
@@ -63,12 +63,12 @@ export const BottomNav3D: React.FC<BottomNav3DProps> = ({
               key={item.id}
               data-tutorial-target={`${item.id}-tab`}
               onClick={() => handleTabClick(item.id)}
-              className={`relative group px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl flex flex-col items-center justify-center gap-0.5 sm:gap-1 transition-all duration-200 outline-none active:scale-95 active:translate-y-0.5 ${
+              className={`relative group px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl flex flex-col items-center justify-center gap-0.5 sm:gap-1 transition-all duration-150 outline-none active:translate-y-[3px] active:border-b-[2px] ${
                 isItemActive
                   ? isRealLab
-                    ? 'bg-gradient-to-b from-amber-500/30 via-orange-600/20 to-red-950/40 border-t border-amber-300/80 border-x border-amber-500/35 border-b border-amber-900/80 shadow-[0_4px_20px_rgba(245,158,11,0.5),inset_0_1px_1px_rgba(255,255,255,0.45)] text-amber-300 font-extrabold -translate-y-0.5'
-                    : 'bg-gradient-to-b from-cyan-500/25 via-sky-600/15 to-blue-900/35 border-t border-cyan-300/70 border-x border-cyan-500/30 border-b border-cyan-900/70 shadow-[0_4px_16px_rgba(6,182,212,0.4),inset_0_1px_1px_rgba(255,255,255,0.4)] text-cyan-300 font-extrabold -translate-y-0.5'
-                  : 'text-slate-400 hover:text-white hover:bg-white/[0.05] hover:-translate-y-0.5 border border-transparent'
+                    ? 'bg-gradient-to-b from-amber-500/35 via-orange-600/25 to-red-950/50 border border-amber-400/70 border-b-[4px] border-b-amber-800 shadow-[0_4px_20px_rgba(245,158,11,0.45),inset_0_1px_0_rgba(255,255,255,0.45)] text-amber-300 font-extrabold -translate-y-0.5'
+                    : 'bg-gradient-to-b from-cyan-500/30 via-sky-600/20 to-blue-900/45 border border-cyan-400/70 border-b-[4px] border-b-cyan-800 shadow-[0_4px_18px_rgba(6,182,212,0.4),inset_0_1px_0_rgba(255,255,255,0.4)] text-cyan-300 font-extrabold -translate-y-0.5'
+                  : 'text-slate-400 hover:text-white hover:bg-white/[0.06] hover:-translate-y-0.5 border border-transparent border-b-[4px] border-b-transparent'
               }`}
             >
               {/* Hot / Viral Animated Badge for Real Lab */}

@@ -344,6 +344,41 @@ class SoundFXEngine {
   }
 
   /**
+   * Power-up chime & warm bench hum when simulation starts
+   */
+  public playPowerUp(): void {
+    if (this.isMuted) return;
+    const ctx = this.initContext();
+    if (!ctx) return;
+
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const gain = ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(110, t);
+    osc.frequency.exponentialRampToValueAtTime(220, t + 0.14);
+
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(440, t + 0.04);
+    osc2.frequency.exponentialRampToValueAtTime(880, t + 0.18);
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.16, t + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+
+    osc.connect(gain);
+    osc2.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(t);
+    osc2.start(t + 0.04);
+    osc.stop(t + 0.29);
+    osc2.stop(t + 0.29);
+  }
+
+  /**
    * Celebratory Victory Fanfare (4-note arpeggio chord)
    */
   public playVictory(): void {

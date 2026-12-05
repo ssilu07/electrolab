@@ -1,8 +1,8 @@
-import React, { useState, useRef, useCallback } from 'react';
-import { ComponentType } from '../../types/circuit';
+import React, { useState, useRef, useCallback, useMemo } from 'react';
+import { icon3DRenderer, Icon3DKind } from './Icon3DRenderer';
 
 interface ComponentIcon3DProps {
-  type: ComponentType;
+  type: Icon3DKind;
   className?: string;
   size?: number;
   interactive?: boolean;
@@ -61,6 +61,7 @@ export const ComponentIcon3D: React.FC<ComponentIcon3DProps> = ({
   }, []);
 
   const s = size;
+  const icon3DUrl = useMemo(() => icon3DRenderer.getIconDataUrl(type), [type]);
 
   const renderSvg = () => {
     switch (type) {
@@ -628,9 +629,21 @@ export const ComponentIcon3D: React.FC<ComponentIcon3DProps> = ({
       }}
       className={`relative inline-flex items-center justify-center select-none ${className}`}
     >
-      {/* 3D Rendered Svg */}
-      <div className="relative z-10 transition-transform duration-200">
-        {renderSvg()}
+      {/* True Three.js 3D Rendered Icon (with SVG fallback) */}
+      <div className="relative z-10 transition-transform duration-200 flex items-center justify-center">
+        {icon3DUrl ? (
+          <img
+            src={icon3DUrl}
+            alt={type}
+            width={s}
+            height={s}
+            draggable={false}
+            style={{ width: `${s}px`, height: `${s}px` }}
+            className="object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.65)] pointer-events-none"
+          />
+        ) : (
+          renderSvg()
+        )}
       </div>
 
       {/* Dynamic Specular Glare Layer */}
