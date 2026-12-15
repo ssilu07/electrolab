@@ -74,8 +74,14 @@ class AdService {
   private isPreparingInterstitial = false;
   private isShowingInterstitial = false;
   private lastInterstitialTime = 0;
-  private readonly MIN_SESSION_BEFORE_INTERSTITIAL_MS = 20_000; // Skip short-bounce sessions
-  private readonly INTERSTITIAL_COOLDOWN_MS = 60_000; // 60s healthy interval for utility apps
+  private interstitialShownCount = 0;
+  private lastRewardedTime = 0;
+  private privacyOptionsRequired = false;
+  private prepareInterstitialPromise: Promise<boolean> | null = null;
+  private readonly MIN_SESSION_BEFORE_INTERSTITIAL_MS = 45_000; // Wait for real engagement before first interstitial
+  private readonly INTERSTITIAL_COOLDOWN_MS = 90_000; // 90s healthy interval to prevent accidental clicks & ad fatigue
+  private readonly POST_REWARDED_COOLDOWN_MS = 30_000; // Never show interstitial right after a rewarded ad
+  private readonly MAX_INTERSTITIALS_PER_SESSION = 5; // Cap per-session interstitials to protect eCPM & retention
 
   // Rewarded state
   private isRewardedPrepared = false;
@@ -114,6 +120,32 @@ class AdService {
 
   public getLastRewardFailureReason(): RewardFailureReason {
     return this.lastRewardFailureReason;
+  }
+
+  public isPrivacyOptionsRequired(): boolean {
+    return this.privacyOptionsRequired;
+  }
+
+  public async showPrivacyOptionsForm(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    try {
+      await AdMob.showPrivacyOptionsForm();
+      const updated = await AdMob.requestConsentInfo();
+      this.privacyOptionsRequired = updated.privacyOptionsRequirementStatus === 'REQUIRED';
+      return true;
+    } catch (err) {
+      console.warn('[AdService] Failed to show privacy options form:', err);
+      return false;
+    }
+  }
+
+  public async setAppMuted(muted: boolean): Promise<void> {
+    if (!Capacitor.isNativePlatform() || !this.isInitialized) return;
+    try {
+      await AdMob.setApplicationMuted({ muted });
+    } catch {
+      // Ignore if SDK not ready
+    }
   }
 
   public getBannerMetrics(): BannerMetrics {
@@ -182,13 +214,18 @@ class AdService {
    */
   public canShowInterstitial(ignoreSessionWarmup = false): boolean {
     if (billingService.isPro) return false;
+    if (!this.isAppActive) return false;
     if (this.isShowingInterstitial || this.isShowingRewarded) return false;
+    if (this.interstitialShownCount >= this.MAX_INTERSTITIALS_PER_SESSION) return false;
 
     const now = Date.now();
     if (!ignoreSessionWarmup && now - this.sessionStartTime < this.MIN_SESSION_BEFORE_INTERSTITIAL_MS) {
       return false;
     }
     if (this.lastInterstitialTime > 0 && now - this.lastInterstitialTime < this.INTERSTITIAL_COOLDOWN_MS) {
+      return false;
+    }
+    if (this.lastRewardedTime > 0 && now - this.lastRewardedTime < this.POST_REWARDED_COOLDOWN_MS) {
       return false;
     }
     return true;
@@ -240,31 +277,49 @@ class AdService {
 
     try {
       // Request Google UMP consent (GDPR/EEA/UK) before initializing ads for higher fill & eCPM
+      let canRequestAds = true;
       if (this.isOnline()) {
         try {
           const consentInfo = await Promise.race([
             AdMob.requestConsentInfo(),
             new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000)),
           ]);
-          if (
-            consentInfo &&
-            consentInfo.isConsentFormAvailable &&
-            consentInfo.status === AdmobConsentStatus.REQUIRED
-          ) {
-            await AdMob.showConsentForm();
+          if (consentInfo) {
+            this.privacyOptionsRequired = consentInfo.privacyOptionsRequirementStatus === 'REQUIRED';
+
+            if (
+              consentInfo.isConsentFormAvailable &&
+              consentInfo.status === AdmobConsentStatus.REQUIRED
+            ) {
+              const updated = await AdMob.showConsentForm();
+              this.privacyOptionsRequired = updated.privacyOptionsRequirementStatus === 'REQUIRED';
+              canRequestAds = updated.canRequestAds !== false;
+            } else {
+              canRequestAds = consentInfo.canRequestAds !== false;
+            }
           }
         } catch (consentErr) {
           console.warn('[AdService] UMP consent check skipped/failed:', consentErr);
         }
       }
 
+      if (!canRequestAds) {
+        console.warn('[AdService] Consent not granted for ad requests yet.');
+        return;
+      }
+
       await AdMob.initialize({
         initializeForTesting: ADMOB_CONFIG.IS_TEST_MODE,
       });
 
-      // Track app foreground/background state so we never load ads in background
+      // Track app foreground/background state so we never load/refresh ads in background
       CapacitorApp.addListener('appStateChange', ({ isActive }) => {
         this.isAppActive = isActive;
+        if (!isActive) {
+          this.hideBanner().catch(() => {});
+        } else if (this.activeOverlays.size === 0 && !billingService.isPro && this.isBannerCreated) {
+          this.resumeBanner().catch(() => {});
+        }
       }).catch(() => {});
 
       // Banner listeners — dynamically drive layout safe-zone so UI NEVER overlaps banner
@@ -300,9 +355,12 @@ class AdService {
         console.warn('[AdService] Banner failed to load:', err);
         this.isBannerLoading = false;
         this.isBannerVisible = false;
+        this.isBannerCreated = false;
         this.bannerRawHeight = 0;
         this.recordLoadFailure('banner');
         this.syncBannerCssVariables(0);
+        // Destroy failed native AdView so AdMob auto-refresh does not fire 12+ failed requests in a loop
+        AdMob.removeBanner().catch(() => {});
       });
 
       // Interstitial listeners
@@ -324,6 +382,9 @@ class AdService {
         console.warn('[AdService] Interstitial failed to show:', err);
         this.isInterstitialPrepared = false;
         this.isShowingInterstitial = false;
+        if (this.activeOverlays.size === 0 && !billingService.isPro) {
+          this.resumeBanner().catch(() => {});
+        }
       });
 
       AdMob.addListener(InterstitialAdPluginEvents.Dismissed, () => {
@@ -331,6 +392,10 @@ class AdService {
         this.isInterstitialPrepared = false;
         this.isPreparingInterstitial = false;
         this.isShowingInterstitial = false;
+        this.lastInterstitialTime = Date.now();
+        if (this.activeOverlays.size === 0 && !billingService.isPro) {
+          this.resumeBanner().catch(() => {});
+        }
         // Intentionally do NOT auto-preload here: prevents wasted loads when user exits after an ad.
       });
 
@@ -507,12 +572,14 @@ class AdService {
   public async resumeBanner(): Promise<void> {
     if (billingService.isPro) return;
     if (this.activeOverlays.size > 0) return;
+    if (!this.isAppActive) return;
 
     if (!Capacitor.isNativePlatform()) {
       return;
     }
 
     if (!this.isBannerCreated) {
+      if (!this.canAttemptLoad('banner')) return;
       await this.showBanner();
       return;
     }
@@ -524,7 +591,9 @@ class AdService {
       this.syncBannerCssVariables(effectiveHeight);
     } catch {
       this.isBannerCreated = false;
-      await this.showBanner();
+      if (this.canAttemptLoad('banner')) {
+        await this.showBanner();
+      }
     }
   }
 
@@ -553,7 +622,7 @@ class AdService {
   public async prepareInterstitial(): Promise<boolean> {
     if (billingService.isPro || !Capacitor.isNativePlatform()) return false;
     if (this.isInterstitialPrepared) return true;
-    if (this.isPreparingInterstitial) return false;
+    if (this.prepareInterstitialPromise) return this.prepareInterstitialPromise;
     if (!this.canAttemptLoad('interstitial')) return false;
 
     if (!this.isInitialized) {
@@ -562,22 +631,27 @@ class AdService {
     }
 
     this.isPreparingInterstitial = true;
-    try {
-      await AdMob.prepareInterstitial({
-        adId: this.interstitialAdId,
-        isTesting: ADMOB_CONFIG.IS_TEST_MODE,
-      });
-      this.isInterstitialPrepared = true;
-      this.isPreparingInterstitial = false;
-      this.recordLoadSuccess('interstitial');
-      return true;
-    } catch (err) {
-      console.warn('[AdService] Failed to prepare interstitial:', err);
-      this.isInterstitialPrepared = false;
-      this.isPreparingInterstitial = false;
-      this.recordLoadFailure('interstitial');
-      return false;
-    }
+    this.prepareInterstitialPromise = (async () => {
+      try {
+        await AdMob.prepareInterstitial({
+          adId: this.interstitialAdId,
+          isTesting: ADMOB_CONFIG.IS_TEST_MODE,
+        });
+        this.isInterstitialPrepared = true;
+        this.recordLoadSuccess('interstitial');
+        return true;
+      } catch (err) {
+        console.warn('[AdService] Failed to prepare interstitial:', err);
+        this.isInterstitialPrepared = false;
+        this.recordLoadFailure('interstitial');
+        return false;
+      } finally {
+        this.isPreparingInterstitial = false;
+        this.prepareInterstitialPromise = null;
+      }
+    })();
+
+    return this.prepareInterstitialPromise;
   }
 
   /**
@@ -601,8 +675,8 @@ class AdService {
    * Show Interstitial Ad.
    * High Show-Rate & Zero-Surprise Strategy:
    * - If an ad is already prepared, show it instantaneously (0ms wait).
-   * - If not prepared yet, warm it quietly in the background for the NEXT natural break
-   *   so slow networks (10-30s latency) never pop a surprise ad while the user is wiring.
+   * - If preparing or not yet loaded, wait up to 1.5s on fast networks so the ad actually shows
+   *   instead of being wasted, while never stalling UI on slow networks (10-30s latency).
    */
   public async showInterstitial(force = false): Promise<boolean> {
     if (billingService.isPro) return false;
@@ -616,24 +690,35 @@ class AdService {
     if (!Capacitor.isNativePlatform()) {
       console.log('[AdService Mock] Interstitial ad shown (dev simulation).');
       this.lastInterstitialTime = now;
+      this.interstitialShownCount += 1;
       return true;
     }
 
     if (!this.isInterstitialPrepared) {
-      // Warm quietly for the next natural break rather than stalling UI on slow networks
-      this.prepareInterstitial().catch(() => {});
-      return false;
+      const loadPromise = this.prepareInterstitial();
+      const readyInTime = await Promise.race([
+        loadPromise,
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500)),
+      ]);
+      if (!readyInTime || !this.isInterstitialPrepared) {
+        return false;
+      }
     }
 
     this.isShowingInterstitial = true;
     try {
+      await this.hideBanner().catch(() => {});
       await AdMob.showInterstitial();
       this.lastInterstitialTime = Date.now();
+      this.interstitialShownCount += 1;
       this.isInterstitialPrepared = false;
       return true;
     } catch (err) {
       console.warn('[AdService] Failed to show interstitial:', err);
       this.isInterstitialPrepared = false;
+      if (this.activeOverlays.size === 0 && !billingService.isPro) {
+        this.resumeBanner().catch(() => {});
+      }
       return false;
     } finally {
       this.isShowingInterstitial = false;
@@ -750,6 +835,7 @@ class AdService {
 
       this.isRewardedPrepared = false;
       this.isShowingRewarded = false;
+      this.lastRewardedTime = Date.now();
       return earned;
     } catch (err) {
       console.warn('[AdService] Failed to display rewarded video:', err);

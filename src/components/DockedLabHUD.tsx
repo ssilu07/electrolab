@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { CircuitComponent, SimulationResult } from '../types/circuit';
+import React, { useState, useEffect } from 'react';
+import { CircuitComponent, SimulationResult, GlassTheme } from '../types/circuit';
 import { COMPONENT_REGISTRY, getComponentPins } from '../engine/ComponentRegistry';
 import { ComponentIcon3D } from './icons3d/ComponentIcon3D';
+import { GLASS_THEMES } from '../theme/glassTheme';
 import { soundFX } from '../audio/SoundFX';
 import { NativeBridge } from '../utils/nativeBridge';
 import { ChevronDown, ChevronUp } from 'lucide-react';
@@ -15,6 +16,9 @@ interface DockedLabHUDProps {
   onSelectComponent: (id: string) => void;
   onUpdateComponent: (id: string, partial: Partial<CircuitComponent['properties']>) => void;
   drawerOpen: boolean;
+  drawerExpanded?: boolean;
+  drawerHeight?: number;
+  glassTheme?: GlassTheme;
 }
 
 type MeterMode = 'voltage' | 'current' | 'power';
@@ -28,9 +32,20 @@ export const DockedLabHUD: React.FC<DockedLabHUDProps> = ({
   onSelectComponent,
   onUpdateComponent,
   drawerOpen,
+  drawerExpanded = false,
+  drawerHeight = 0,
+  glassTheme = 'cyber',
 }) => {
+  const theme = GLASS_THEMES[glassTheme] || GLASS_THEMES.cyber;
   const [meterMode, setMeterMode] = useState<MeterMode>('voltage');
   const [collapsed, setCollapsed] = useState<boolean>(false);
+
+  // Auto-compact on mobile when ComponentDrawer expands to grid so the workbench stays unobstructed
+  useEffect(() => {
+    if (drawerExpanded && typeof window !== 'undefined' && window.innerWidth < 768) {
+      setCollapsed(true);
+    }
+  }, [drawerExpanded]);
 
   // Auto-pick selected component, or primary LED / output / battery so the card is always informative
   const activeComp =
@@ -103,10 +118,15 @@ export const DockedLabHUD: React.FC<DockedLabHUDProps> = ({
     }
   };
 
-  // Position cleanly right above ComponentDrawer (when open) or above the closed "+ Parts & ICs" pill (when drawer closed)
-  const bottomExpr = drawerOpen
-    ? 'calc(var(--ad-banner-height, 0px) + 256px)'
-    : 'calc(var(--ad-banner-height, 0px) + 142px)';
+  // Dynamic positioning based on measured ComponentDrawer height so HUDs never overlap
+  const bottomExpr =
+    drawerOpen && drawerHeight > 0
+      ? `calc(var(--ad-banner-height, 0px) + max(100px, env(safe-area-inset-bottom, 0px) + 92px) + ${drawerHeight + 10}px)`
+      : drawerOpen
+      ? 'calc(var(--ad-banner-height, 0px) + max(250px, env(safe-area-inset-bottom, 0px) + 242px))'
+      : collapsed
+      ? 'calc(var(--ad-banner-height, 0px) + max(106px, env(safe-area-inset-bottom, 0px) + 98px))'
+      : 'calc(var(--ad-banner-height, 0px) + max(156px, env(safe-area-inset-bottom, 0px) + 148px))';
 
   if (collapsed) {
     return (
@@ -119,9 +139,17 @@ export const DockedLabHUD: React.FC<DockedLabHUDProps> = ({
             soundFX.playClick();
             setCollapsed(false);
           }}
-          className="px-3 py-1.5 rounded-2xl bg-[#0b111e]/95 border border-sky-500/35 text-sky-300 text-xs font-mono font-bold flex items-center gap-2 shadow-xl backdrop-blur-xl active:scale-95 transition"
+          style={{
+            borderColor: theme.borderColor,
+            color: theme.accentColor,
+            boxShadow: `0 8px 24px rgba(0,0,0,0.65), 0 0 14px ${theme.accentGlow.replace('0.45', '0.22')}`,
+          }}
+          className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#0b111e]/95 border text-xs font-mono font-bold flex items-center gap-2 backdrop-blur-xl active:scale-95 transition"
         >
-          <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
+          <span
+            style={{ backgroundColor: theme.accentColor, boxShadow: `0 0 8px ${theme.accentColor}` }}
+            className="w-2 h-2 rounded-full animate-pulse"
+          />
           <span>{meterReading}</span>
           <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
         </button>
@@ -142,7 +170,8 @@ export const DockedLabHUD: React.FC<DockedLabHUDProps> = ({
             setCollapsed(true);
           }}
           title="Hide Live Meter"
-          className="absolute -top-3 right-2 z-10 w-6 h-5 rounded-full bg-[#0d1424] border border-white/15 text-slate-400 hover:text-white flex items-center justify-center shadow-md"
+          aria-label="Hide Live Meter"
+          className="absolute -top-4 right-2 z-10 min-w-[36px] min-h-[28px] px-2 rounded-full bg-[#0d1424] border border-white/15 text-slate-400 hover:text-white flex items-center justify-center shadow-md"
         >
           <ChevronDown className="w-3.5 h-3.5" />
         </button>
@@ -151,21 +180,38 @@ export const DockedLabHUD: React.FC<DockedLabHUDProps> = ({
         <div
           onClick={cycleMeterMode}
           title="Tap to cycle Voltage / Current / Power"
-          className="game-card game-card-cyan rounded-2xl p-2.5 cursor-pointer active:translate-y-[2px]"
+          style={{
+            borderColor: theme.borderColor,
+            borderBottomColor: theme.accentBottomBorder,
+            boxShadow: `0 10px 28px rgba(0,0,0,0.65), 0 0 20px ${theme.accentGlow.replace('0.45', '0.2')}, inset 0 1px 0 rgba(255,255,255,0.22)`,
+          }}
+          className="game-card rounded-2xl p-2.5 cursor-pointer active:translate-y-[2px]"
         >
           <div className="flex items-center gap-1.5 mb-1.5">
-            <span className="w-5 h-5 rounded-md bg-gradient-to-b from-cyan-300 to-sky-500 text-slate-950 font-display font-black text-[11px] flex items-center justify-center shadow-sm shadow-cyan-500/40">
+            <span
+              style={{
+                background: `linear-gradient(180deg, ${theme.accentColor} 0%, ${theme.accentBottomBorder} 100%)`,
+                boxShadow: `0 2px 8px ${theme.accentGlow}`,
+              }}
+              className="w-5 h-5 rounded-md text-slate-950 font-display font-black text-[11px] flex items-center justify-center"
+            >
               {meterBadge}
             </span>
             <span className="font-display text-[11px] font-bold text-slate-100 tracking-wide truncate">{meterLabel}</span>
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            {/* Glowing Cyan LCD Screen */}
-            <div className="flex-1 rounded-xl bg-[#050912] border border-sky-500/30 px-2 py-1.5 shadow-inner flex items-center justify-center min-w-0">
+            {/* Glowing Themed LCD Screen */}
+            <div
+              style={{ borderColor: theme.borderColor }}
+              className="flex-1 rounded-xl bg-[#050912] border px-2 py-1.5 shadow-inner flex items-center justify-center min-w-0"
+            >
               <span
-                style={{ textShadow: '0 0 12px rgba(56, 189, 248, 0.7)' }}
-                className="font-mono font-extrabold text-sm sm:text-base text-sky-300 tracking-tight truncate"
+                style={{
+                  color: theme.accentColor,
+                  textShadow: `0 0 12px ${theme.accentGlow}`,
+                }}
+                className="font-mono font-extrabold text-sm sm:text-base tracking-tight truncate"
               >
                 {meterReading}
               </span>
@@ -177,7 +223,13 @@ export const DockedLabHUD: React.FC<DockedLabHUDProps> = ({
                 style={{ transform: `rotate(${dialAngle}deg)` }}
                 className="w-7 h-7 rounded-full bg-gradient-to-br from-slate-700 to-slate-900 border border-white/10 flex items-start justify-center pt-1 transition-transform duration-200 shadow-md"
               >
-                <div className="w-1 h-2.5 rounded-full bg-sky-400 shadow-[0_0_6px_#38bdf8]" />
+                <div
+                  style={{
+                    backgroundColor: theme.accentColor,
+                    boxShadow: `0 0 6px ${theme.accentColor}`,
+                  }}
+                  className="w-1 h-2.5 rounded-full"
+                />
               </div>
             </div>
           </div>
@@ -218,13 +270,13 @@ export const DockedLabHUD: React.FC<DockedLabHUDProps> = ({
             <button
               onClick={handleRightToggle}
               aria-label="Toggle Power"
-              className={`w-9 h-5 rounded-full p-0.5 transition-colors duration-200 shrink-0 flex items-center ${
+              className={`min-w-[40px] min-h-[24px] w-10 h-6 rounded-full p-0.5 transition-colors duration-200 shrink-0 flex items-center ${
                 toggleOn
                   ? 'bg-emerald-500 justify-end shadow-[0_0_10px_rgba(16,185,129,0.55)]'
                   : 'bg-slate-700 justify-start'
               }`}
             >
-              <span className="w-4 h-4 rounded-full bg-white shadow-sm block" />
+              <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
             </button>
           </div>
 

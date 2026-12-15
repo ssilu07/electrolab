@@ -16,6 +16,7 @@ import { MnaCircuitSolver } from './engine/MnaSolver';
 import { ParticleSystem } from './engine/Particles';
 import { CanvasRenderer } from './rendering/CanvasRenderer';
 import { Lab3DView } from './components/3d/Lab3DView';
+import { GLASS_THEMES } from './theme/glassTheme';
 import { soundFX } from './audio/SoundFX';
 import { CHALLENGE_LEVELS } from './data/challenges';
 import { PRESET_CIRCUITS } from './data/presets';
@@ -144,7 +145,12 @@ export function App() {
   const [showProModal, setShowProModal] = useState<boolean>(false);
   const [showRatingModal, setShowRatingModal] = useState<boolean>(false);
   const [tutorialActive, setTutorialActive] = useState<boolean>(() => shouldRunInitialTutorial());
-  const [componentDrawerOpen, setComponentDrawerOpen] = useState<boolean>(true);
+  const [componentDrawerOpen, setComponentDrawerOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : false
+  );
+  const [componentDrawerExpanded, setComponentDrawerExpanded] = useState<boolean>(false);
+  const [componentDrawerHeight, setComponentDrawerHeight] = useState<number>(0);
+  const [reset3dCameraTrigger, setReset3dCameraTrigger] = useState<number>(0);
   const [isPro, setIsPro] = useState<boolean>(billingService.isPro);
   const [bannerSafeOffset, setBannerSafeOffset] = useState<number>(() => adService.getBannerMetrics().safeOffset);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
@@ -152,6 +158,15 @@ export function App() {
     { id: string; text: string; x: number; y: number; tone: 'xp' | 'sparks' | 'danger' }[]
   >([]);
   const [isScreenShaking, setIsScreenShaking] = useState<boolean>(false);
+
+  const handleDrawerLayoutChange = useCallback(
+    (layout: { isOpen: boolean; isExpanded: boolean; height: number }) => {
+      setComponentDrawerOpen(layout.isOpen);
+      setComponentDrawerExpanded(layout.isExpanded);
+      setComponentDrawerHeight(layout.height);
+    },
+    []
+  );
 
   const spawnFloatingPopup = useCallback(
     (text: string, screenX: number, screenY: number, tone: 'xp' | 'sparks' | 'danger' = 'xp') => {
@@ -601,12 +616,10 @@ export function App() {
       setWiringFromPinId(null);
     }
 
-    // High show-rate optimization: warm at switch #2, display instantaneously at switch #3
+    // Trigger interstitial only after sustained navigation (every 3+ screen switches)
     if (!tutorialActive) {
       screenSwitchCountRef.current += 1;
-      if (screenSwitchCountRef.current === 2 && adService.canShowInterstitial()) {
-        adService.warmInterstitial('screen_switch_prefetch').catch(() => {});
-      } else if (screenSwitchCountRef.current >= 3 && adService.canShowInterstitial()) {
+      if (screenSwitchCountRef.current >= 3 && adService.canShowInterstitial()) {
         adService.showInterstitial().then((shown) => {
           if (shown) {
             screenSwitchCountRef.current = 0;
@@ -633,6 +646,7 @@ export function App() {
     setIsMuted((prev) => {
       const next = !prev;
       soundFX.setMuted(next);
+      adService.setAppMuted(next).catch(() => {});
       addToast('info', next ? 'Audio Muted' : 'Audio Active', next ? 'Procedural synth silenced.' : 'Web Audio synthesized effects enabled.');
       return next;
     });
@@ -1501,7 +1515,7 @@ export function App() {
     } catch {}
   };
 
-  // Safe simulation toggle with natural break ad trigger & power-up audio juice
+  // Simulation toggle with power-up audio juice (no interstitial here to prevent accidental clicks during rapid testing)
   const handleToggleSimulate = () => {
     setIsSimulating((prev) => {
       const next = !prev;
@@ -1512,7 +1526,6 @@ export function App() {
         soundFX.playClick(0.8);
         NativeBridge.haptic('light');
       }
-      adService.triggerNaturalBreakInterstitial('toggle_simulation').catch(() => {});
       return next;
     });
   };
@@ -1639,6 +1652,7 @@ export function App() {
           onAddWire={handleAddWire}
           onSpawnComponent={handleSpawnComponent}
           glassTheme={glassTheme}
+          resetCameraTrigger={reset3dCameraTrigger}
         />
       ) : (
         <canvas
@@ -1656,6 +1670,112 @@ export function App() {
           onContextMenu={(e) => e.preventDefault()}
           className="block w-full h-full cursor-crosshair touch-none select-none"
         />
+      )}
+
+      {/* Persistent Circuit Health Status Pill (2D & 3D Workbench) */}
+      {(activeScreen === 'circuit' || activeScreen === '3d') && !tutorialActive && components.length > 0 && (() => {
+        const hasGround = components.some((c) => c.type === 'ground');
+        const hasSource = components.some((c) => c.type === 'battery' || c.type === 'ac_source');
+        let statusLabel = 'Ready';
+        let statusClass = 'border-slate-500/35 text-slate-300 bg-slate-950/85';
+        let dotClass = 'bg-slate-400';
+
+        if (simResult.hasShortCircuit) {
+          statusLabel = 'Short Circuit!';
+          statusClass = 'border-rose-500/60 text-rose-300 bg-rose-950/90 shadow-[0_0_16px_rgba(244,63,94,0.35)]';
+          dotClass = 'bg-rose-400 animate-ping';
+        } else if (simResult.blownComponents.size > 0) {
+          statusLabel = `Overload (${simResult.blownComponents.size})`;
+          statusClass = 'border-orange-500/60 text-orange-300 bg-orange-950/90 shadow-[0_0_16px_rgba(249,115,22,0.35)]';
+          dotClass = 'bg-orange-400 animate-pulse';
+        } else if (hasSource && !hasGround) {
+          statusLabel = 'Add Ground';
+          statusClass = 'border-amber-500/50 text-amber-300 bg-amber-950/85';
+          dotClass = 'bg-amber-400 animate-pulse';
+        } else if (!isSimulating) {
+          statusLabel = 'Paused';
+          statusClass = 'border-slate-500/35 text-slate-300 bg-slate-950/85';
+          dotClass = 'bg-slate-500';
+        } else if (simResult.activeNodeCount > 0 || simResult.totalCurrent > 0) {
+          statusLabel = 'Circuit OK';
+          statusClass = 'border-emerald-500/50 text-emerald-300 bg-emerald-950/85 shadow-[0_0_14px_rgba(16,185,129,0.25)]';
+          dotClass = 'bg-emerald-400 animate-pulse';
+        }
+
+        return (
+          <div
+            style={{ top: 'calc(max(6px, env(safe-area-inset-top, 0px)) + 52px)' }}
+            className={`fixed left-3 sm:left-4 z-20 pointer-events-none select-none flex items-center gap-1.5 px-2.5 py-1 rounded-full border backdrop-blur-xl text-[11px] font-mono font-bold shadow-lg transition-colors ${statusClass}`}
+          >
+            <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
+            <span>{statusLabel}</span>
+          </div>
+        );
+      })()}
+
+      {/* 3D Mode Floating Quick-Action Pill (Rotate, Delete, Reset 3D Camera) */}
+      {(activeScreen === '3d' || viewMode === '3d') && !tutorialActive && (
+        <div
+          style={{
+            top: 'calc(max(6px, env(safe-area-inset-top, 0px)) + 102px)',
+            borderColor: GLASS_THEMES[glassTheme].borderColor,
+          }}
+          className="fixed right-3 sm:right-4 z-20 flex flex-col gap-1.5 bg-slate-950/85 backdrop-blur-2xl border p-1.5 rounded-2xl shadow-2xl pointer-events-auto"
+        >
+          <button
+            onClick={() => {
+              if (selectedComponentId) {
+                soundFX.playClick(1.25);
+                NativeBridge.haptic('light');
+                handleRotateComponent(selectedComponentId);
+              } else {
+                addToast('info', 'Select a Part', 'Tap a 3D component first to rotate it.');
+              }
+            }}
+            className={`min-w-[40px] min-h-[40px] p-2 rounded-xl transition flex items-center justify-center ${
+              selectedComponentId
+                ? 'text-slate-200 hover:bg-white/10 active:scale-95'
+                : 'text-slate-500 hover:text-slate-300'
+            }`}
+            title="Rotate Selected 3D Component"
+            aria-label="Rotate Selected 3D Component"
+          >
+            <RotateCw className="w-4 h-4" />
+          </button>
+
+          <button
+            onClick={() => {
+              if (selectedComponentId) {
+                handleDeleteComponent(selectedComponentId);
+                soundFX.playDisconnect();
+              } else {
+                addToast('info', 'Select to Delete', 'Tap a 3D component first to delete it.');
+              }
+            }}
+            className={`min-w-[40px] min-h-[40px] p-2 rounded-xl transition flex items-center justify-center ${
+              selectedComponentId
+                ? 'text-slate-200 hover:text-red-400 hover:bg-red-500/10 active:scale-95'
+                : 'text-slate-500 hover:text-red-400'
+            }`}
+            title="Delete Selected 3D Component"
+            aria-label="Delete Selected 3D Component"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+
+          <button
+            onClick={() => {
+              soundFX.playClick(1.1);
+              NativeBridge.haptic('light');
+              setReset3dCameraTrigger((prev) => prev + 1);
+            }}
+            className="min-w-[40px] min-h-[40px] p-2 rounded-xl text-slate-200 hover:bg-white/10 active:scale-95 transition flex items-center justify-center"
+            title="Reset 3D Camera"
+            aria-label="Reset 3D Camera"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+        </div>
       )}
 
       {/* Right-Side Vertical Quick Toolbar (Screenshot 1) */}
@@ -1747,8 +1867,16 @@ export function App() {
       {/* Floating Quick-Action HUD on Selected Component (in 2D mode) */}
       {viewMode !== '3d' && selectedComponent && (
         (() => {
-          const compScreenX = selectedComponent.x * gridSize * zoom + pan.x;
-          const compScreenY = selectedComponent.y * gridSize * zoom + pan.y - 48;
+          const rawX = selectedComponent.x * gridSize * zoom + pan.x;
+          const rawY = selectedComponent.y * gridSize * zoom + pan.y - 48;
+          const vw = typeof window !== 'undefined' ? window.innerWidth : 800;
+          const vh = typeof window !== 'undefined' ? window.innerHeight : 600;
+          const hasSlider = selectedComponent.type === 'potentiometer' || selectedComponent.type === 'ldr';
+          const halfBarW = hasSlider ? 155 : 112;
+          const compScreenX = Math.max(halfBarW + 12, Math.min(vw - halfBarW - 12, rawX));
+          const minTopY = 124;
+          const maxBottomY = Math.max(minTopY, vh - (96 + bannerSafeOffset));
+          const compScreenY = Math.max(minTopY, Math.min(maxBottomY, rawY));
           const isBlown = selectedComponent.properties.isBlown || simResult.blownComponents.has(selectedComponent.id);
 
           return (
@@ -1952,6 +2080,9 @@ export function App() {
             onSelectComponent={(id) => setSelectedComponentId(id)}
             onUpdateComponent={handleUpdateComponent}
             drawerOpen={componentDrawerOpen}
+            drawerExpanded={componentDrawerExpanded}
+            drawerHeight={componentDrawerHeight}
+            glassTheme={glassTheme}
           />
         )}
 
@@ -1962,7 +2093,9 @@ export function App() {
           isPro={isPro}
           onOpenProModal={() => setShowProModal(true)}
           activeScreen={activeScreen}
+          glassTheme={glassTheme}
           onOpenChange={setComponentDrawerOpen}
+          onLayoutChange={handleDrawerLayoutChange}
         />
       )}
 
@@ -2155,6 +2288,7 @@ export function App() {
         activeScreen={activeScreen}
         onSelectScreen={handleSelectScreen}
         isRealLabActive={!!activeRealExperiment}
+        glassTheme={glassTheme}
       />
 
       {/* Dedicated Non-Interactive Safe-Zone Backdrop behind Native AdMob Banner (prevents accidental clicks & canvas overlap) */}

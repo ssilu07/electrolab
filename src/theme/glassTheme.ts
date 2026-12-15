@@ -6,6 +6,8 @@ export interface ThemeConfig {
   badge: string;
   accentColor: string; // hex
   accentGlow: string; // rgba
+  accentSoftBg: string; // rgba subtle fill
+  accentBottomBorder: string; // hex darker lip
   bgTint: string;
   borderColor: string;
   borderHover: string;
@@ -25,6 +27,8 @@ export const GLASS_THEMES: Record<GlassTheme, ThemeConfig> = {
     badge: '💎 Cyber',
     accentColor: '#06b6d4',
     accentGlow: 'rgba(6, 182, 212, 0.45)',
+    accentSoftBg: 'rgba(6, 182, 212, 0.22)',
+    accentBottomBorder: '#155e75',
     bgTint: 'rgba(8, 14, 28, 0.82)',
     borderColor: 'rgba(6, 182, 212, 0.35)',
     borderHover: 'rgba(34, 211, 238, 0.75)',
@@ -42,6 +46,8 @@ export const GLASS_THEMES: Record<GlassTheme, ThemeConfig> = {
     badge: '🌌 Midnight',
     accentColor: '#c084fc',
     accentGlow: 'rgba(192, 132, 252, 0.45)',
+    accentSoftBg: 'rgba(168, 85, 247, 0.22)',
+    accentBottomBorder: '#581c87',
     bgTint: 'rgba(18, 10, 32, 0.82)',
     borderColor: 'rgba(192, 132, 252, 0.35)',
     borderHover: 'rgba(192, 132, 252, 0.75)',
@@ -59,6 +65,8 @@ export const GLASS_THEMES: Record<GlassTheme, ThemeConfig> = {
     badge: '⚡ Matrix',
     accentColor: '#10b981',
     accentGlow: 'rgba(16, 185, 129, 0.45)',
+    accentSoftBg: 'rgba(16, 185, 129, 0.22)',
+    accentBottomBorder: '#065f46',
     bgTint: 'rgba(6, 24, 18, 0.82)',
     borderColor: 'rgba(16, 185, 129, 0.35)',
     borderHover: 'rgba(52, 211, 153, 0.75)',
@@ -76,6 +84,8 @@ export const GLASS_THEMES: Record<GlassTheme, ThemeConfig> = {
     badge: '🔥 Solar',
     accentColor: '#f59e0b',
     accentGlow: 'rgba(245, 158, 11, 0.45)',
+    accentSoftBg: 'rgba(245, 158, 11, 0.22)',
+    accentBottomBorder: '#92400e',
     bgTint: 'rgba(28, 18, 8, 0.82)',
     borderColor: 'rgba(245, 158, 11, 0.35)',
     borderHover: 'rgba(251, 191, 36, 0.75)',

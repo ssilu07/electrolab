@@ -57,6 +57,7 @@ interface Lab3DViewProps {
   onAddWire: (fromPinId: string, toPinId: string) => void;
   onSpawnComponent: (type: ComponentType, atPos?: { x: number; y: number }) => void;
   glassTheme: GlassTheme;
+  resetCameraTrigger?: number;
 }
 
 export const Lab3DView: React.FC<Lab3DViewProps> = ({
@@ -69,6 +70,7 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
   onAddWire,
   onSpawnComponent,
   glassTheme,
+  resetCameraTrigger = 0,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -777,6 +779,12 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     }
     controls.update();
   }, [components]);
+
+  useEffect(() => {
+    if (resetCameraTrigger > 0) {
+      setCameraView('perspective');
+    }
+  }, [resetCameraTrigger, setCameraView]);
 
   // --------------------------------------------------------------------------
   // LIVE 3D DRAG-TO-WIRE PREVIEW & RAYCASTING

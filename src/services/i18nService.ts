@@ -140,6 +140,12 @@ export interface Translations {
   touchSwitchTitle: string;
   touchGoldPins: string;
   ambientHaloLamp: string;
+
+  // Component Drawer Search
+  drawerSearchPlaceholder: string;
+  drawerNoMatch: string;
+  drawerClearSearch: string;
+  partsAndIcs: string;
 }
 
 const TRANSLATIONS: Record<Language, Translations> = {
@@ -279,6 +285,11 @@ const TRANSLATIONS: Record<Language, Translations> = {
     touchSwitchTitle: 'Capacitive Smart Touch Glass Plate',
     touchGoldPins: 'Touch Dual Gold Terminals',
     ambientHaloLamp: 'Ambient Halo Ring Lamp',
+
+    drawerSearchPlaceholder: 'Search 555, LED, NPN, resistor...',
+    drawerNoMatch: 'No components match',
+    drawerClearSearch: 'Reset',
+    partsAndIcs: 'Parts & ICs',
   },
 
   hi: {
@@ -417,6 +428,11 @@ const TRANSLATIONS: Record<Language, Translations> = {
     touchSwitchTitle: 'स्मार्ट ग्लास टच स्विच प्लेट',
     touchGoldPins: 'सोने की पिनों पर उंगली रखें',
     ambientHaloLamp: 'एम्बिएंट हेलो रिंग लाइट',
+
+    drawerSearchPlaceholder: '555, LED, NPN, रेज़िस्टर खोजें...',
+    drawerNoMatch: 'कोई कंपोनेंट नहीं मिला',
+    drawerClearSearch: 'रीसेट',
+    partsAndIcs: 'पार्ट्स और IC',
   },
 };
 

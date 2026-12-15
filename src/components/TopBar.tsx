@@ -151,11 +151,11 @@ export const TopBar: React.FC<TopBarProps> = ({
         className="fixed top-0 left-0 right-0 z-30 px-2 sm:px-4 pb-1.5 flex items-center justify-between gap-1.5 font-sans select-none pointer-events-none"
       >
         {/* Left Floating Game HUD Pills: Brand + Level/XP + Sparks + Active Mission */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 pointer-events-auto">
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1 overflow-x-auto scrollbar-none pointer-events-auto">
           {/* Brand Pill */}
-          <div className="game-pill rounded-2xl px-2 py-1 sm:px-2.5 sm:py-1.5 flex items-center gap-1.5 shrink-0">
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-cyan-500/25 via-sky-500/20 to-blue-600/30 border border-cyan-400/40 flex items-center justify-center shrink-0 overflow-hidden">
-              <ComponentIcon3D type="battery" size={26} interactive={false} />
+          <div className="game-pill rounded-2xl px-1.5 py-1 sm:px-2.5 sm:py-1.5 flex items-center gap-1.5 shrink-0">
+            <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-cyan-500/25 via-sky-500/20 to-blue-600/30 border border-cyan-400/40 flex items-center justify-center shrink-0 overflow-hidden">
+              <ComponentIcon3D type="battery" size={22} interactive={false} />
             </div>
             <h1 className="font-display font-bold text-xs sm:text-sm tracking-wider text-white leading-none hidden sm:block">
               Electro<span className="text-cyan-400">Lab</span> <span className="text-[10px] text-cyan-400">3D</span>
@@ -164,7 +164,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {/* Player Level / XP Bar Pill */}
           <div
-            className="game-pill rounded-2xl px-2 sm:px-2.5 py-1 flex items-center gap-2 shrink-0"
+            className="game-pill rounded-2xl px-1.5 sm:px-2.5 py-1 flex items-center gap-1.5 sm:gap-2 shrink-0"
             title={`Level ${levelInfo.level} • ${levelInfo.currentLevelXp}/${levelInfo.nextLevelXp} XP`}
           >
             <div className="px-1.5 py-0.5 rounded-lg bg-gradient-to-b from-cyan-400 to-sky-600 text-slate-950 font-display font-bold text-[10px] sm:text-[11px] leading-none shadow-sm">
@@ -186,16 +186,16 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {/* Sparks / Coins Counter Pill */}
           <div
-            className="game-pill rounded-2xl px-2 sm:px-2.5 py-1 flex items-center gap-1 border-amber-400/35 shrink-0"
+            className="game-pill rounded-2xl px-1.5 sm:px-2.5 py-1 flex items-center gap-1 border-amber-400/35 shrink-0"
             title="Sparks Earned"
           >
-            <Zap className="w-3.5 h-3.5 text-amber-400 fill-amber-400 drop-shadow-[0_0_6px_rgba(251,191,36,0.75)]" />
-            <span className="font-display font-bold text-xs sm:text-sm text-amber-300 leading-none">
+            <Zap className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 fill-amber-400 drop-shadow-[0_0_6px_rgba(251,191,36,0.75)]" />
+            <span className="font-display font-bold text-[11px] sm:text-sm text-amber-300 leading-none">
               {progress.sparks}
             </span>
           </div>
 
-          {/* Active Challenge Status Pill */}
+          {/* Active Challenge Status Pill (Desktop) */}
           <button
             onClick={() => {
               soundFX.playClick(1.15);
@@ -216,6 +216,23 @@ export const TopBar: React.FC<TopBarProps> = ({
                 : 'Missions'}
             </span>
           </button>
+
+          {/* Compact Mobile Mission Indicator */}
+          {gameMode === 'challenge' && activeChallenge && (
+            <button
+              onClick={() => {
+                soundFX.playClick(1.15);
+                NativeBridge.haptic('light');
+                onSelectScreen('challenges');
+              }}
+              className="flex md:hidden items-center gap-1 min-h-[34px] px-2 py-1 rounded-2xl text-[10px] font-bold game-btn game-btn-emerald shrink-0"
+              title={`Mission ${currentLevelIndex + 1}: ${activeChallenge.title}`}
+              aria-label={`Active Mission ${currentLevelIndex + 1}: ${activeChallenge.title}`}
+            >
+              <Trophy className="w-3 h-3 shrink-0" />
+              <span className="font-display tracking-wide">M{currentLevelIndex + 1}</span>
+            </button>
+          )}
         </div>
 
         {/* Right Floating Action Pills */}

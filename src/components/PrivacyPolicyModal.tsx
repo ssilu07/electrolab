@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { soundFX } from '../audio/SoundFX';
 import { NativeBridge } from '../utils/nativeBridge';
+import { adService } from '../services/adService';
 import {
   ShieldCheck,
   X,
@@ -459,6 +460,20 @@ export const PrivacyPolicyModal: React.FC<PrivacyPolicyModalProps> = ({ isOpen, 
           </div>
 
           <div className="flex items-center gap-2">
+            {adService.isPrivacyOptionsRequired() && (
+              <button
+                onClick={() => {
+                  soundFX.playClick();
+                  adService.showPrivacyOptionsForm().catch(() => {});
+                }}
+                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 rounded-xl text-xs font-semibold transition"
+                title="Manage EEA/UK Ad Consent Preferences"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Ad Privacy Choices</span>
+              </button>
+            )}
+
             <button
               onClick={handleOpenGoogleSites}
               className="flex items-center gap-1.5 px-3.5 py-2 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold rounded-xl text-xs transition shadow-md shadow-cyan-500/20"
