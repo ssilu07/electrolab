@@ -1,11 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, lazy, Suspense } from 'react';
 import { RealExperiment, getLocalizedExperiment } from '../data/realExperiments';
 import { CircuitComponent } from '../types/circuit';
 import { soundFX } from '../audio/SoundFX';
 import { NativeBridge } from '../utils/nativeBridge';
 import { useI18n } from '../services/i18nService';
 import { RealWorldCutawayView } from './RealWorldCutawayView';
-import { RealWorldStoryModal } from './RealWorldStoryModal';
+
+const RealWorldStoryModal = lazy(() =>
+  import('./RealWorldStoryModal').then((m) => ({ default: m.RealWorldStoryModal }))
+);
 import {
   Sun,
   Moon,
@@ -207,14 +210,27 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
 
       {/* Full Real-World Story & Cutaway Modal */}
       {showStoryModal && (
-        <RealWorldStoryModal
-          experiment={experiment}
-          sliderValue={sliderValue}
-          onSliderChange={
-            isWaterTank ? handleWaterLevelChange : handleDayNightChange
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm pointer-events-none">
+              <div className="flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-900/80 backdrop-blur-xl border border-cyan-500/25 shadow-[0_0_24px_rgba(34,211,238,0.12)]">
+                <span className="w-4 h-4 rounded-full border-2 border-cyan-400/30 border-t-cyan-400 animate-spin" />
+                <span className="text-xs font-mono tracking-wide text-cyan-200/90">
+                  Loading Story...
+                </span>
+              </div>
+            </div>
           }
-          onClose={() => setShowStoryModal(false)}
-        />
+        >
+          <RealWorldStoryModal
+            experiment={experiment}
+            sliderValue={sliderValue}
+            onSliderChange={
+              isWaterTank ? handleWaterLevelChange : handleDayNightChange
+            }
+            onClose={() => setShowStoryModal(false)}
+          />
+        </Suspense>
       )}
     </>
   );

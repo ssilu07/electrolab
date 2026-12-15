@@ -70,6 +70,7 @@ export interface TopBarProps {
   onRateApp?: () => void;
   onCheckUpdates?: () => void;
   onReplayTutorial?: () => void;
+  onOpenSparksShop?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -99,6 +100,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onRateApp,
   onCheckUpdates,
   onReplayTutorial,
+  onOpenSparksShop,
 }) => {
   const { lang, setLanguage, t } = useI18n();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -184,16 +186,22 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
           </div>
 
-          {/* Sparks / Coins Counter Pill */}
-          <div
-            className="game-pill rounded-2xl px-1.5 sm:px-2.5 py-1 flex items-center gap-1 border-amber-400/35 shrink-0"
-            title="Sparks Earned"
+          {/* Sparks / Coins Counter Pill (Opens Sparks Store) */}
+          <button
+            onClick={() => {
+              soundFX.playClick(1.15);
+              NativeBridge.haptic('light');
+              onOpenSparksShop?.();
+            }}
+            className="game-pill rounded-2xl px-1.5 sm:px-2.5 py-1 flex items-center gap-1 border-amber-400/35 hover:border-amber-300 active:scale-95 transition shrink-0"
+            title="Open Sparks Store"
+            aria-label="Open Sparks Store"
           >
             <Zap className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 fill-amber-400 drop-shadow-[0_0_6px_rgba(251,191,36,0.75)]" />
             <span className="font-display font-bold text-[11px] sm:text-sm text-amber-300 leading-none">
               {progress.sparks}
             </span>
-          </div>
+          </button>
 
           {/* Active Challenge Status Pill (Desktop) */}
           <button

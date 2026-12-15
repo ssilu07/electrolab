@@ -15,6 +15,7 @@ import {
 } from '../types/circuit';
 import { getComponentPins } from '../engine/ComponentRegistry';
 import { ParticleSystem } from '../engine/Particles';
+import { gameProgressService } from '../services/gameProgressService';
 
 // IEC 60062 resistor color codes
 const RESISTOR_COLORS = [
@@ -172,13 +173,39 @@ export class CanvasRenderer {
       }
       ctx.stroke();
     } else {
-      // Deep matte obsidian PCB / perfboard surface (Image 1 & 4 studio look)
-      ctx.fillStyle = '#060a14';
+      // Deep matte obsidian PCB / perfboard surface (themed by Sparks Store)
+      const boardStyle = gameProgressService.getState().equippedBoardStyle;
+      const bgFill =
+        boardStyle === 'board_blueprint'
+          ? '#071b36'
+          : boardStyle === 'board_gold_pcb'
+          ? '#061712'
+          : boardStyle === 'board_neon_matrix'
+          ? '#03120b'
+          : '#060a14';
+      const glowInner =
+        boardStyle === 'board_blueprint'
+          ? 'rgba(56, 189, 248, 0.14)'
+          : boardStyle === 'board_gold_pcb'
+          ? 'rgba(251, 191, 36, 0.11)'
+          : boardStyle === 'board_neon_matrix'
+          ? 'rgba(34, 197, 94, 0.13)'
+          : 'rgba(14, 165, 233, 0.09)';
+      const padRing =
+        boardStyle === 'board_gold_pcb'
+          ? 'rgba(217, 119, 6, 0.45)'
+          : boardStyle === 'board_neon_matrix'
+          ? 'rgba(34, 197, 94, 0.4)'
+          : boardStyle === 'board_blueprint'
+          ? 'rgba(56, 189, 248, 0.4)'
+          : 'rgba(51, 65, 85, 0.45)';
+
+      ctx.fillStyle = bgFill;
       ctx.fillRect(startX, startY, endX - startX, endY - startY);
 
-      // Subtle ambient studio blue glow centered on the board
+      // Subtle ambient studio glow centered on the board
       const centerGlow = ctx.createRadialGradient(0, 0, 20, 0, 0, Math.max(width, height) * 0.55);
-      centerGlow.addColorStop(0, 'rgba(14, 165, 233, 0.09)');
+      centerGlow.addColorStop(0, glowInner);
       centerGlow.addColorStop(0.5, 'rgba(30, 58, 138, 0.04)');
       centerGlow.addColorStop(1, 'rgba(6, 10, 20, 0)');
       ctx.fillStyle = centerGlow;
@@ -188,7 +215,7 @@ export class CanvasRenderer {
       for (let x = startX; x <= endX; x += gridSize) {
         for (let y = startY; y <= endY; y += gridSize) {
           // Outer bevel ring
-          ctx.fillStyle = 'rgba(51, 65, 85, 0.45)';
+          ctx.fillStyle = padRing;
           ctx.beginPath();
           ctx.arc(x, y, 3.0, 0, Math.PI * 2);
           ctx.fill();
@@ -271,10 +298,17 @@ export class CanvasRenderer {
         const isLiveCurrent = absCurrent > 0.0005;
         const currentIntensity = Math.min(1, Math.max(0.25, Math.log10(absCurrent * 1000 + 1) / 2.2));
 
-        // Neon glow color: vivid electric cyan-blue for active signal/return traces, red for power/hot, emerald/amber for colored wires
+        // Neon glow color: themed by Sparks Store or wire color
+        const wireStyle = gameProgressService.getState().equippedWireStyle;
         const baseWireColor = wire.color || '#38bdf8';
         const neonColor = isHot
           ? '#ef4444'
+          : wireStyle === 'wire_neon_cyan'
+          ? '#22d3ee'
+          : wireStyle === 'wire_cyber_magenta'
+          ? '#e879f9'
+          : wireStyle === 'wire_gold_trace'
+          ? '#fbbf24'
           : baseWireColor === '#64748b'
           ? '#38bdf8'
           : baseWireColor === '#ef4444'
@@ -1603,6 +1637,186 @@ export class CanvasRenderer {
       }
 
       // ----------------------------------------------------------------------
+      // 15b. DC MOTOR / FAN
+      // ----------------------------------------------------------------------
+      case 'dc_motor': {
+        const motorI = sim.branchCurrents.get(comp.id) ?? 0;
+        const speedRad = (sim.simTime || 0) * motorI * 22;
+
+        // Leads (-2, 0) to (+2, 0)
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-g * 2, 0);
+        ctx.lineTo(-g * 1.15, 0);
+        ctx.moveTo(g * 1.15, 0);
+        ctx.lineTo(g * 2, 0);
+        ctx.stroke();
+
+        // Brushed DC Motor Cylindrical Housing
+        const mGrad = ctx.createRadialGradient(-g * 0.25, -g * 0.25, 0, 0, 0, g * 1.15);
+        mGrad.addColorStop(0, '#475569');
+        mGrad.addColorStop(0.65, '#1e293b');
+        mGrad.addColorStop(1, '#0f172a');
+        ctx.fillStyle = mGrad;
+        ctx.strokeStyle = Math.abs(motorI) > 0.02 ? '#22d3ee' : '#64748b';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, g * 1.12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Spinning Fan Rotor
+        ctx.save();
+        ctx.rotate(speedRad);
+        ctx.fillStyle = Math.abs(motorI) > 0.02 ? '#38bdf8' : '#94a3b8';
+        for (let b = 0; b < 4; b++) {
+          ctx.rotate(Math.PI / 2);
+          ctx.beginPath();
+          ctx.ellipse(g * 0.45, 0, g * 0.42, g * 0.16, 0.25, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Center Brass Shaft Cap
+        ctx.fillStyle = '#eab308';
+        ctx.beginPath();
+        ctx.arc(0, 0, g * 0.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Polarity markers
+        ctx.fillStyle = '#ef4444';
+        ctx.font = 'bold 9px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('+', -g * 1.45, -g * 0.4);
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillText('-', g * 1.45, -g * 0.4);
+        break;
+      }
+
+      // ----------------------------------------------------------------------
+      // 15c. RGB LED (COMMON CATHODE)
+      // ----------------------------------------------------------------------
+      case 'rgb_led': {
+        const iR = Math.max(0, sim.branchCurrents.get(`${comp.id}:r`) ?? 0);
+        const iG = Math.max(0, sim.branchCurrents.get(`${comp.id}:g`) ?? 0);
+        const iB = Math.max(0, sim.branchCurrents.get(`${comp.id}:b`) ?? 0);
+        const rVal = Math.min(255, Math.round((iR / 0.018) * 255));
+        const gVal = Math.min(255, Math.round((iG / 0.018) * 255));
+        const bVal = Math.min(255, Math.round((iB / 0.018) * 255));
+        const isLit = !isBlown && (rVal > 12 || gVal > 12 || bVal > 12);
+        const mixedCss = `rgb(${rVal}, ${gVal}, ${bVal})`;
+
+        // 4 Leads: R(-2,-1), G(-2,0), B(-2,1), K(+2,0)
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.moveTo(-g * 2, -g);
+        ctx.lineTo(-g * 0.6, -g * 0.5);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#22c55e';
+        ctx.beginPath();
+        ctx.moveTo(-g * 2, 0);
+        ctx.lineTo(-g * 0.7, 0);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#3b82f6';
+        ctx.beginPath();
+        ctx.moveTo(-g * 2, g);
+        ctx.lineTo(-g * 0.6, g * 0.5);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#94a3b8';
+        ctx.beginPath();
+        ctx.moveTo(g * 0.7, 0);
+        ctx.lineTo(g * 2, 0);
+        ctx.stroke();
+
+        // Outer Glow
+        if (isLit) {
+          ctx.save();
+          ctx.shadowColor = mixedCss;
+          ctx.shadowBlur = 24;
+          ctx.fillStyle = `rgba(${rVal}, ${gVal}, ${bVal}, 0.55)`;
+          ctx.beginPath();
+          ctx.arc(0, 0, g * 1.15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // Translucent Dome
+        ctx.fillStyle = isBlown ? '#1e293b' : isLit ? mixedCss : 'rgba(226, 232, 240, 0.25)';
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, g * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Specular highlight
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.beginPath();
+        ctx.arc(-g * 0.28, -g * 0.28, g * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
+      // ----------------------------------------------------------------------
+      // 15d. GLASS CARTRIDGE FUSE
+      // ----------------------------------------------------------------------
+      case 'fuse': {
+        // Leads (-2, 0) to (+2, 0)
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-g * 2, 0);
+        ctx.lineTo(-g * 1.2, 0);
+        ctx.moveTo(g * 1.2, 0);
+        ctx.lineTo(g * 2, 0);
+        ctx.stroke();
+
+        // Glass Tube
+        ctx.fillStyle = isBlown ? 'rgba(30, 41, 59, 0.85)' : 'rgba(224, 242, 254, 0.16)';
+        ctx.strokeStyle = isBlown ? '#ef4444' : '#38bdf8';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(-g * 0.9, -g * 0.42, g * 1.8, g * 0.84, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        // Metal End Caps
+        const capGrad = ctx.createLinearGradient(0, -g * 0.48, 0, g * 0.48);
+        capGrad.addColorStop(0, '#e2e8f0');
+        capGrad.addColorStop(0.5, '#94a3b8');
+        capGrad.addColorStop(1, '#475569');
+        ctx.fillStyle = capGrad;
+        ctx.fillRect(-g * 1.25, -g * 0.48, g * 0.4, g * 0.96);
+        ctx.fillRect(g * 0.85, -g * 0.48, g * 0.4, g * 0.96);
+
+        // Internal Filament
+        ctx.strokeStyle = isBlown ? '#ef4444' : '#fbbf24';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (isBlown) {
+          ctx.moveTo(-g * 0.85, 0);
+          ctx.lineTo(-g * 0.25, -g * 0.15);
+          ctx.moveTo(g * 0.25, g * 0.15);
+          ctx.lineTo(g * 0.85, 0);
+        } else {
+          ctx.moveTo(-g * 0.85, 0);
+          ctx.bezierCurveTo(-g * 0.3, -g * 0.2, g * 0.3, g * 0.2, g * 0.85, 0);
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = isBlown ? '#fca5a5' : '#bae6fd';
+        ctx.font = 'bold 7.5px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(isBlown ? 'BLOWN' : `${(comp.properties.maxCurrent ?? 0.5).toFixed(1)}A`, 0, -g * 0.65);
+        break;
+      }
+
+      // ----------------------------------------------------------------------
       // 16. 3D CHASSIS GROUND (0V EARTH)
       // ----------------------------------------------------------------------
       case 'ground': {
@@ -1712,6 +1926,7 @@ export class CanvasRenderer {
       }
 
       case 'led':
+      case 'rgb_led':
       case 'diode': {
         ctx.beginPath();
         ctx.moveTo(-g * 1, 0);
@@ -1727,7 +1942,7 @@ export class CanvasRenderer {
         ctx.lineTo(g * 0.4, g * 0.5);
         ctx.stroke();
 
-        if (comp.type === 'led') {
+        if (comp.type === 'led' || comp.type === 'rgb_led') {
           ctx.beginPath();
           ctx.moveTo(0, -g * 0.5);
           ctx.lineTo(g * 0.3, -g * 0.9);
@@ -1735,6 +1950,39 @@ export class CanvasRenderer {
           ctx.lineTo(g * 0.6, -g * 0.8);
           ctx.stroke();
         }
+        break;
+      }
+
+      case 'dc_motor': {
+        ctx.beginPath();
+        ctx.moveTo(-g * 2, 0);
+        ctx.lineTo(-g * 0.7, 0);
+        ctx.moveTo(g * 0.7, 0);
+        ctx.lineTo(g * 2, 0);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, g * 0.7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.font = 'bold 12px monospace';
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('M', 0, 1);
+        break;
+      }
+
+      case 'fuse': {
+        ctx.beginPath();
+        ctx.moveTo(-g * 2, 0);
+        ctx.lineTo(-g * 0.8, 0);
+        ctx.moveTo(g * 0.8, 0);
+        ctx.lineTo(g * 2, 0);
+        ctx.stroke();
+        ctx.strokeRect(-g * 0.8, -g * 0.3, g * 1.6, g * 0.6);
+        ctx.beginPath();
+        ctx.moveTo(-g * 0.8, 0);
+        ctx.lineTo(g * 0.8, 0);
+        ctx.stroke();
         break;
       }
 

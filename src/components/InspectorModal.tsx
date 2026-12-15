@@ -317,6 +317,73 @@ export const InspectorModal: React.FC<InspectorModalProps> = ({
           </div>
         )}
 
+        {/* DC Motor Coil Resistance & Live RPM */}
+        {component.type === 'dc_motor' && (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex justify-between items-center text-slate-400 font-mono text-[11px]">
+              <span>Coil Resistance:</span>
+              <span className="text-cyan-400 font-bold">{component.properties.resistance ?? 12} Ω</span>
+            </div>
+            <input
+              type="range"
+              min="4"
+              max="60"
+              step="2"
+              value={component.properties.resistance ?? 12}
+              onChange={(e) => onUpdateComponent(component.id, { resistance: Number(e.target.value) })}
+              className="w-full accent-cyan-400 cursor-pointer"
+            />
+            <div className="flex justify-between items-center bg-slate-950/60 px-2.5 py-1.5 rounded-xl border border-slate-800 font-mono text-[11px]">
+              <span className="text-slate-400">Spin:</span>
+              <span className="text-emerald-300 font-bold">
+                {Math.abs(current) < 0.01
+                  ? 'STOPPED'
+                  : `${Math.round(Math.abs(current) * 2400)} RPM (${current >= 0 ? 'CW' : 'CCW'})`}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* RGB LED Channel Currents */}
+        {component.type === 'rgb_led' && (
+          <div className="grid grid-cols-3 gap-1.5 bg-slate-950/60 p-2 rounded-xl border border-slate-800 font-mono text-[10px] text-center">
+            <div className="text-rose-400">
+              R: {((simulation.branchCurrents.get(`${component.id}:r`) ?? 0) * 1000).toFixed(1)}mA
+            </div>
+            <div className="text-emerald-400">
+              G: {((simulation.branchCurrents.get(`${component.id}:g`) ?? 0) * 1000).toFixed(1)}mA
+            </div>
+            <div className="text-sky-400">
+              B: {((simulation.branchCurrents.get(`${component.id}:b`) ?? 0) * 1000).toFixed(1)}mA
+            </div>
+          </div>
+        )}
+
+        {/* Fuse Max Current Rating & Reset */}
+        {component.type === 'fuse' && (
+          <div className="flex flex-col gap-1.5">
+            <div className="flex justify-between items-center text-slate-400 font-mono text-[11px]">
+              <span>Trip Rating:</span>
+              <span className="text-amber-300 font-bold">{(component.properties.maxCurrent ?? 0.5).toFixed(1)} A</span>
+            </div>
+            <div className="flex gap-1.5">
+              {[0.5, 1.0, 2.0].map((rating) => (
+                <button
+                  key={rating}
+                  onClick={() => onUpdateComponent(component.id, { maxCurrent: rating })}
+                  className={`flex-1 py-1 rounded-lg text-[10px] font-mono font-bold border transition ${
+                    Math.abs((component.properties.maxCurrent ?? 0.5) - rating) < 0.05
+                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                      : 'bg-slate-800 text-slate-300 border-white/10 hover:bg-slate-700'
+                  }`}
+                >
+                  {rating.toFixed(1)}A
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Relay Indicator */}
         {component.type === 'relay' && (
           <div className="flex items-center justify-between bg-slate-950/60 p-2 rounded-xl border border-slate-800">

@@ -405,7 +405,7 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
               </span>
             </div>
 
-            {hintIndex === 0 || isPro || unlockedHints.has(`${level.id}_${hintIndex}`) ? (
+            {hintIndex === 0 || isPro || gameProgressService.hasHintPack() || unlockedHints.has(`${level.id}_${hintIndex}`) ? (
               <p className="text-xs text-slate-200 leading-relaxed bg-amber-950/30 p-3 rounded-2xl border border-amber-500/20">
                 {level.hints[hintIndex]}
               </p>

@@ -638,6 +638,132 @@ export function buildComponent3D(
       break;
     }
 
+    case 'dc_motor': {
+      const motorI = sim.branchCurrents.get(comp.id) ?? 0;
+      const bodyGeo = new THREE.CylinderGeometry(0.95, 0.95, 0.85, 24);
+      const bodyMat = isBlown
+        ? charredMat
+        : new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.25 });
+      const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+      bodyMesh.position.y = 0.45;
+      bodyMesh.castShadow = true;
+      group.add(bodyMesh);
+
+      // Rotating fan rotor group
+      const rotorGroup = new THREE.Group();
+      rotorGroup.position.y = 0.96;
+      rotorGroup.userData = { isMotorRotor: true, motorCurrent: motorI };
+
+      const hubGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.18, 16);
+      const hubMat = new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.8, roughness: 0.2 });
+      rotorGroup.add(new THREE.Mesh(hubGeo, hubMat));
+
+      const bladeGeo = new THREE.BoxGeometry(0.78, 0.05, 0.22);
+      const bladeMat = new THREE.MeshStandardMaterial({
+        color: Math.abs(motorI) > 0.02 ? 0x38bdf8 : 0x94a3b8,
+        roughness: 0.3,
+        metalness: 0.2,
+      });
+      for (let i = 0; i < 4; i++) {
+        const blade = new THREE.Mesh(bladeGeo, bladeMat);
+        const angle = (i * Math.PI) / 2;
+        blade.position.set(Math.cos(angle) * 0.48, 0, Math.sin(angle) * 0.48);
+        blade.rotation.y = -angle;
+        blade.rotation.x = 0.25;
+        rotorGroup.add(blade);
+      }
+      group.add(rotorGroup);
+      group.add(createLeadPin(-2, 0), createLeadPin(2, 0));
+      break;
+    }
+
+    case 'rgb_led': {
+      const iR = Math.max(0, sim.branchCurrents.get(`${comp.id}:r`) ?? 0);
+      const iG = Math.max(0, sim.branchCurrents.get(`${comp.id}:g`) ?? 0);
+      const iB = Math.max(0, sim.branchCurrents.get(`${comp.id}:b`) ?? 0);
+      const rNorm = Math.min(1, iR / 0.018);
+      const gNorm = Math.min(1, iG / 0.018);
+      const bNorm = Math.min(1, iB / 0.018);
+      const mixedColor = new THREE.Color(rNorm, gNorm, bNorm);
+      const isLit = !isBlown && (rNorm > 0.05 || gNorm > 0.05 || bNorm > 0.05);
+
+      const baseGeo = new THREE.CylinderGeometry(0.55, 0.62, 0.25, 20);
+      const baseMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
+      const baseMesh = new THREE.Mesh(baseGeo, baseMat);
+      baseMesh.position.y = 0.2;
+      group.add(baseMesh);
+
+      const domeGeo = new THREE.SphereGeometry(0.48, 20, 16);
+      const domeMat = isBlown
+        ? charredMat
+        : new THREE.MeshStandardMaterial({
+            color: isLit ? mixedColor : 0xe2e8f0,
+            emissive: isLit ? mixedColor : new THREE.Color(0x000000),
+            emissiveIntensity: isLit ? 1.8 : 0,
+            transparent: true,
+            opacity: isLit ? 0.95 : 0.65,
+            roughness: 0.15,
+          });
+      const domeMesh = new THREE.Mesh(domeGeo, domeMat);
+      domeMesh.position.y = 0.55;
+      group.add(domeMesh);
+
+      if (isLit) {
+        const glowGeo = new THREE.SphereGeometry(0.82, 16, 12);
+        const glowMat = new THREE.MeshBasicMaterial({
+          color: mixedColor,
+          transparent: true,
+          opacity: 0.28,
+        });
+        const glowMesh = new THREE.Mesh(glowGeo, glowMat);
+        glowMesh.position.y = 0.55;
+        group.add(glowMesh);
+      }
+
+      group.add(createLeadPin(-2, -1), createLeadPin(-2, 0), createLeadPin(-2, 1), createLeadPin(2, 0));
+      break;
+    }
+
+    case 'fuse': {
+      // Glass tube
+      const glassGeo = new THREE.CylinderGeometry(0.28, 0.28, 1.5, 16);
+      glassGeo.rotateZ(Math.PI / 2);
+      const glassMat = isBlown
+        ? charredMat
+        : new THREE.MeshStandardMaterial({
+            color: 0xe0f2fe,
+            transparent: true,
+            opacity: 0.45,
+            roughness: 0.1,
+          });
+      const glassMesh = new THREE.Mesh(glassGeo, glassMat);
+      glassMesh.position.y = 0.35;
+      group.add(glassMesh);
+
+      // Metal end caps
+      const capGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.35, 16);
+      capGeo.rotateZ(Math.PI / 2);
+      const capMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.2 });
+      const capL = new THREE.Mesh(capGeo, capMat);
+      capL.position.set(-0.85, 0.35, 0);
+      const capR = new THREE.Mesh(capGeo, capMat);
+      capR.position.set(0.85, 0.35, 0);
+      group.add(capL, capR);
+
+      // Internal filament
+      if (!isBlown) {
+        const filGeo = new THREE.CylinderGeometry(0.03, 0.03, 1.4, 8);
+        filGeo.rotateZ(Math.PI / 2);
+        const filMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+        const filMesh = new THREE.Mesh(filGeo, filMat);
+        filMesh.position.y = 0.35;
+        group.add(filMesh);
+      }
+
+      group.add(createLeadPin(-2, 0), createLeadPin(2, 0));
+      break;
+    }
+
     case 'timer_555':
     case 'gate_and':
     case 'gate_or':

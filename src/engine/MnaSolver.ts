@@ -441,6 +441,39 @@ export class MnaCircuitSolver {
           break;
         }
 
+        case 'dc_motor': {
+          const n1 = pinToNode.get(`${comp.id}:pos`) ?? 0;
+          const n2 = pinToNode.get(`${comp.id}:neg`) ?? 0;
+          const r = Math.max(1, comp.properties.resistance ?? 12);
+          stampConductance(n1, n2, 1 / r);
+          break;
+        }
+
+        case 'fuse': {
+          const n1 = pinToNode.get(`${comp.id}:p1`) ?? 0;
+          const n2 = pinToNode.get(`${comp.id}:p2`) ?? 0;
+          const r = Math.max(0.01, comp.properties.resistance ?? 0.05);
+          stampConductance(n1, n2, 1 / r);
+          break;
+        }
+
+        case 'rgb_led': {
+          const nK = pinToNode.get(`${comp.id}:cathode`) ?? 0;
+          const vf = 2.0;
+          const rOn = 15;
+          for (const ch of ['r', 'g', 'b'] as const) {
+            const nA = pinToNode.get(`${comp.id}:${ch}`) ?? 0;
+            const vPrev = this.capacitorVoltages.get(`${comp.id}:vd_${ch}`) ?? 0;
+            if (vPrev > vf) {
+              stampConductance(nA, nK, 1 / rOn);
+              stampCurrentSource(nK, nA, vf / rOn);
+            } else {
+              stampConductance(nA, nK, 1e-8);
+            }
+          }
+          break;
+        }
+
         case 'gate_and':
         case 'gate_or':
         case 'gate_not':
@@ -660,6 +693,71 @@ export class MnaCircuitSolver {
           buzzerActive = true;
           buzzerFreq = 1200 + Math.min(2000, vDiff * 250);
           buzzerVol = Math.min(1.0, vDiff / 5.0);
+        }
+      } else if (comp.type === 'dc_motor') {
+        const vp = pinVoltages.get(`${comp.id}:pos`) ?? 0;
+        const vn = pinVoltages.get(`${comp.id}:neg`) ?? 0;
+        const vDiff = vp - vn;
+        const r = Math.max(1, comp.properties.resistance ?? 12);
+        const current = vDiff / r; // Signed current for polarity-dependent spin direction
+        const power = Math.abs(vDiff * current);
+        branchCurrents.set(comp.id, current);
+        componentPower.set(comp.id, power);
+        totalPower += power;
+        totalCurrent += Math.abs(current);
+      } else if (comp.type === 'fuse') {
+        const v1 = pinVoltages.get(`${comp.id}:p1`) ?? 0;
+        const v2 = pinVoltages.get(`${comp.id}:p2`) ?? 0;
+        const vDiff = v1 - v2;
+        const r = Math.max(0.01, comp.properties.resistance ?? 0.05);
+        const current = Math.abs(vDiff / r);
+        const power = Math.abs(vDiff * current);
+        branchCurrents.set(comp.id, current);
+        componentPower.set(comp.id, power);
+        totalPower += power;
+        totalCurrent += current;
+
+        const maxI = comp.properties.maxCurrent ?? 0.5;
+        if (current > maxI) {
+          this.blownComponents.add(comp.id);
+          this.blownReasons.set(
+            comp.id,
+            `Fuse Blown! Current (${current.toFixed(2)}A) exceeded ${maxI.toFixed(2)}A rating.`
+          );
+        }
+      } else if (comp.type === 'rgb_led') {
+        const vk = pinVoltages.get(`${comp.id}:cathode`) ?? 0;
+        const vf = 2.0;
+        const rOn = 15;
+        let totalRgbI = 0;
+        let maxChI = 0;
+        for (const ch of ['r', 'g', 'b'] as const) {
+          const va = pinVoltages.get(`${comp.id}:${ch}`) ?? 0;
+          const vd = va - vk;
+          const prevVd = this.capacitorVoltages.get(`${comp.id}:vd_${ch}`) ?? 0;
+          const wasConducting = prevVd > vf;
+          const nextVd = !wasConducting && vd > vf ? vf + 0.15 : 0.5 * prevVd + 0.5 * vd;
+          this.capacitorVoltages.set(`${comp.id}:vd_${ch}`, nextVd);
+
+          const chCurrent = wasConducting && vd > vf ? (vd - vf) / rOn : 0;
+          branchCurrents.set(`${comp.id}:${ch}`, chCurrent);
+          totalRgbI += Math.abs(chCurrent);
+          if (chCurrent > maxChI) maxChI = chCurrent;
+          const p = Math.abs(vd * chCurrent);
+          totalPower += p;
+        }
+        branchCurrents.set(comp.id, totalRgbI);
+        totalCurrent += totalRgbI;
+
+        if (willItBlow) {
+          const maxI = comp.properties.maxCurrent ?? 0.030;
+          if (maxChI > maxI) {
+            this.blownComponents.add(comp.id);
+            this.blownReasons.set(
+              comp.id,
+              `RGB LED Pop! Channel current (${(maxChI * 1000).toFixed(1)}mA) exceeded 30mA.`
+            );
+          }
         }
       } else if (comp.type === 'battery' || comp.type === 'ac_source') {
         const k = vSources.findIndex((v) => v.id === comp.id);

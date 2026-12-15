@@ -586,6 +586,39 @@ export const ComponentIcon3D: React.FC<ComponentIcon3DProps> = ({
         );
       }
 
+      case 'dc_motor':
+        return (
+          <svg width={s} height={s} viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="32" cy="34" r="20" fill="#1e293b" stroke="#38bdf8" strokeWidth="2.5" />
+            <circle cx="32" cy="34" r="5" fill="#eab308" />
+            <ellipse cx="32" cy="21" rx="4" ry="8" fill="#38bdf8" />
+            <ellipse cx="32" cy="47" rx="4" ry="8" fill="#38bdf8" />
+            <ellipse cx="19" cy="34" rx="8" ry="4" fill="#38bdf8" />
+            <ellipse cx="45" cy="34" rx="8" ry="4" fill="#38bdf8" />
+          </svg>
+        );
+
+      case 'rgb_led':
+        return (
+          <svg width={s} height={s} viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="32" cy="28" r="16" fill="#a855f7" fillOpacity="0.4" stroke="#e2e8f0" strokeWidth="2" />
+            <circle cx="27" cy="26" r="5" fill="#ef4444" />
+            <circle cx="37" cy="26" r="5" fill="#22c55e" />
+            <circle cx="32" cy="34" r="5" fill="#3b82f6" />
+            <rect x="20" y="42" width="24" height="6" rx="2" fill="#334155" />
+          </svg>
+        );
+
+      case 'fuse':
+        return (
+          <svg width={s} height={s} viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="10" y="24" width="10" height="16" rx="2" fill="#cbd5e1" />
+            <rect x="44" y="24" width="10" height="16" rx="2" fill="#cbd5e1" />
+            <rect x="20" y="25" width="24" height="14" fill="#0ea5e9" fillOpacity="0.2" stroke="#38bdf8" strokeWidth="1.5" />
+            <path d="M20 32 Q28 28 32 32 T44 32" stroke="#fbbf24" strokeWidth="2.5" strokeLinecap="round" />
+          </svg>
+        );
+
       case 'ground':
         return (
           <svg width={s} height={s} viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">

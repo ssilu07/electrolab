@@ -1,6 +1,5 @@
-⚡ ElectroLab v1.0.14 — Full 3D Electronics Lab Game!
-• Full 3D Workbench Mode with studio PBR lighting & anti-static ESD mat
-• Realistic 3D electronic parts, 3D jumper plugs, glowing LEDs & electron pulses
-• Smooth Drag-to-Wire connection with magnetic pin snapping
-• Smart 3D HINT guide with glowing target rings & wiring beam
-• Level/XP progression, Sparks, Streaks & "CIRCUIT SOLVED!" celebrations
+⚡ ElectroLab v1.0.15 — Undo/Redo, New Parts & 15 Puzzles!
+• Undo/Redo history, Auto-Save & "My Circuits" save/load slots
+• New interactive parts: DC Motor/Fan, RGB LED & replaceable Fuse
+• 10 new Puzzle Levels (15 total) + Sparks Shop for custom themes & wires
+• Faster app startup with code-splitting & cleaner mobile HUD layout

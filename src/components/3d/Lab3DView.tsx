@@ -491,6 +491,15 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
         camera.position.y += Math.cos(now * 0.053) * s * 0.6;
       }
 
+      // Spin DC Motor fan rotors proportionally to current
+      if (componentsGroupRef.current) {
+        componentsGroupRef.current.traverse((obj) => {
+          if (obj.userData?.isMotorRotor && typeof obj.userData.motorCurrent === 'number') {
+            obj.rotation.y += obj.userData.motorCurrent * delta * 14;
+          }
+        });
+      }
+
       // Flowing electron charge pulses along 3D wires
       if (pulsesGroupRef.current) {
         pulsesGroupRef.current.children.forEach((pulseGroup) => {

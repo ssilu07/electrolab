@@ -304,6 +304,49 @@ export const COMPONENT_REGISTRY: Record<ComponentType, ComponentMeta> = {
       { id: 'ctrl', label: 'CV', xOffset: 2, yOffset: 3 },
     ],
   },
+  dc_motor: {
+    type: 'dc_motor',
+    name: 'DC Motor / Fan',
+    category: 'outputs',
+    description: 'Brushed DC motor with cooling fan rotor. Spins proportionally to current and reverses with polarity.',
+    defaultProps: {
+      resistance: 12,
+      maxCurrent: 2.0,
+    },
+    pins: [
+      { id: 'pos', label: '+', xOffset: -2, yOffset: 0 },
+      { id: 'neg', label: '-', xOffset: 2, yOffset: 0 },
+    ],
+  },
+  rgb_led: {
+    type: 'rgb_led',
+    name: 'RGB LED (Common Cathode)',
+    category: 'outputs',
+    description: '4-pin common-cathode RGB LED. Mixes Red, Green, and Blue light based on channel currents.',
+    defaultProps: {
+      maxCurrent: 0.030,
+    },
+    pins: [
+      { id: 'r', label: 'R', xOffset: -2, yOffset: -1 },
+      { id: 'g', label: 'G', xOffset: -2, yOffset: 0 },
+      { id: 'b', label: 'B', xOffset: -2, yOffset: 1 },
+      { id: 'cathode', label: 'K(-)', xOffset: 2, yOffset: 0 },
+    ],
+  },
+  fuse: {
+    type: 'fuse',
+    name: 'Safety Fuse (0.5A)',
+    category: 'passives',
+    description: 'Overcurrent protection link. Opens the circuit cleanly when current exceeds its rated limit.',
+    defaultProps: {
+      resistance: 0.05,
+      maxCurrent: 0.5,
+    },
+    pins: [
+      { id: 'p1', label: '1', xOffset: -2, yOffset: 0 },
+      { id: 'p2', label: '2', xOffset: 2, yOffset: 0 },
+    ],
+  },
 };
 
 /**

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   CircuitComponent,
   CircuitWire,
@@ -15,7 +15,6 @@ import { COMPONENT_REGISTRY, getComponentPins } from './engine/ComponentRegistry
 import { MnaCircuitSolver } from './engine/MnaSolver';
 import { ParticleSystem } from './engine/Particles';
 import { CanvasRenderer } from './rendering/CanvasRenderer';
-import { Lab3DView } from './components/3d/Lab3DView';
 import { GLASS_THEMES } from './theme/glassTheme';
 import { soundFX } from './audio/SoundFX';
 import { CHALLENGE_LEVELS } from './data/challenges';
@@ -24,20 +23,13 @@ import { REAL_EXPERIMENTS, RealExperiment, getLocalizedExperiment } from './data
 import { i18n } from './services/i18nService';
 import { TopBar, MainNavScreen } from './components/TopBar';
 import { BottomNav3D } from './components/BottomNav3D';
-import { RealLabModal } from './components/RealLabModal';
 import { RealEnvironmentWidget } from './components/RealEnvironmentWidget';
 import { ComponentDrawer } from './components/ComponentDrawer';
 import { DockedLabHUD } from './components/DockedLabHUD';
 import { InspectorModal } from './components/InspectorModal';
 import { Multimeter } from './components/instruments/Multimeter';
 import { Oscilloscope } from './components/instruments/Oscilloscope';
-import { InstrumentsDashboard } from './components/instruments/InstrumentsDashboard';
 import { ChallengePanel } from './components/ChallengePanel';
-import { ShareModal } from './components/ShareModal';
-import { PresetsModal } from './components/PresetsModal';
-import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
-import { ProUpgradeModal } from './components/ProUpgradeModal';
-import { RatingModal } from './components/RatingModal';
 import {
   InteractiveTutorial,
   TUTORIAL_CIRCUIT,
@@ -51,6 +43,8 @@ import { notificationService } from './services/notificationService';
 import { ToastContainer } from './components/Toast';
 import { NativeBridge } from './utils/nativeBridge';
 import { gameProgressService } from './services/gameProgressService';
+import { useCircuitHistory, CircuitSnapshot } from './hooks/useCircuitHistory';
+import { AUTOSAVE_STORAGE_KEY } from './services/circuitStorageService';
 import {
   ZoomIn,
   ZoomOut,
@@ -68,9 +62,59 @@ import {
   Trophy,
   Rotate3d,
   BookOpen,
+  Undo2,
+  Redo2,
 } from 'lucide-react';
 
 const WIRE_COLORS = ['#3b82f6', '#ef4444', '#22c55e', '#f59e0b', '#a855f7', '#06b6d4', '#e2e8f0'];
+
+const Lab3DView = lazy(() =>
+  import('./components/3d/Lab3DView').then((m) => ({ default: m.Lab3DView }))
+);
+const InstrumentsDashboard = lazy(() =>
+  import('./components/instruments/InstrumentsDashboard').then((m) => ({
+    default: m.InstrumentsDashboard,
+  }))
+);
+const RealLabModal = lazy(() =>
+  import('./components/RealLabModal').then((m) => ({ default: m.RealLabModal }))
+);
+const ShareModal = lazy(() =>
+  import('./components/ShareModal').then((m) => ({ default: m.ShareModal }))
+);
+const PresetsModal = lazy(() =>
+  import('./components/PresetsModal').then((m) => ({ default: m.PresetsModal }))
+);
+const PrivacyPolicyModal = lazy(() =>
+  import('./components/PrivacyPolicyModal').then((m) => ({ default: m.PrivacyPolicyModal }))
+);
+const ProUpgradeModal = lazy(() =>
+  import('./components/ProUpgradeModal').then((m) => ({ default: m.ProUpgradeModal }))
+);
+const RatingModal = lazy(() =>
+  import('./components/RatingModal').then((m) => ({ default: m.RatingModal }))
+);
+const SparksShopModal = lazy(() =>
+  import('./components/SparksShopModal').then((m) => ({ default: m.SparksShopModal }))
+);
+
+const CyberGlassLoader: React.FC<{ label?: string; overlay?: boolean }> = ({
+  label = 'Loading module...',
+  overlay = false,
+}) => (
+  <div
+    className={
+      overlay
+        ? 'fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm pointer-events-none'
+        : 'w-full h-full flex items-center justify-center bg-slate-950/60'
+    }
+  >
+    <div className="flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-900/80 backdrop-blur-xl border border-cyan-500/25 shadow-[0_0_24px_rgba(34,211,238,0.12)]">
+      <span className="w-4 h-4 rounded-full border-2 border-cyan-400/30 border-t-cyan-400 animate-spin" />
+      <span className="text-xs font-mono tracking-wide text-cyan-200/90">{label}</span>
+    </div>
+  </div>
+);
 
 function getResponsiveCamera(isTutorial = false): { pan: { x: number; y: number }; zoom: number } {
   const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
@@ -129,6 +173,22 @@ export function App() {
   // Circuit components & wires
   const [components, setComponents] = useState<CircuitComponent[]>([]);
   const [wires, setWires] = useState<CircuitWire[]>([]);
+  const componentsRef = useRef<CircuitComponent[]>(components);
+  const wiresRef = useRef<CircuitWire[]>(wires);
+  componentsRef.current = components;
+  wiresRef.current = wires;
+
+  const {
+    canUndo,
+    canRedo,
+    pushSnapshot,
+    undo: popUndo,
+    redo: popRedo,
+    clearHistory,
+  } = useCircuitHistory();
+  const dragStartSnapshotRef = useRef<CircuitSnapshot | null>(null);
+  const dragStartPosRef = useRef<{ id: string; x: number; y: number } | null>(null);
+  const hasRestoredInitialRef = useRef<boolean>(false);
 
   // Selection & Wiring Interaction
   const [selectedComponentId, setSelectedComponentId] = useState<string | null>(null);
@@ -144,6 +204,7 @@ export function App() {
   const [showPrivacyModal, setShowPrivacyModal] = useState<boolean>(false);
   const [showProModal, setShowProModal] = useState<boolean>(false);
   const [showRatingModal, setShowRatingModal] = useState<boolean>(false);
+  const [showSparksShopModal, setShowSparksShopModal] = useState<boolean>(false);
   const [tutorialActive, setTutorialActive] = useState<boolean>(() => shouldRunInitialTutorial());
   const [componentDrawerOpen, setComponentDrawerOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : false
@@ -495,13 +556,54 @@ export function App() {
       const cam = getResponsiveCamera(true);
       setPan(cam.pan);
       setZoom(cam.zoom);
+      hasRestoredInitialRef.current = true;
       return;
     }
+
+    try {
+      const savedRaw = localStorage.getItem(AUTOSAVE_STORAGE_KEY);
+      if (savedRaw) {
+        const parsed = JSON.parse(savedRaw);
+        if (Array.isArray(parsed.components) && Array.isArray(parsed.wires)) {
+          setComponents(parsed.components);
+          setWires(parsed.wires);
+          if (parsed.viewMode === '3d' || parsed.viewMode === 'workbench' || parsed.viewMode === 'schematic') {
+            setViewMode(parsed.viewMode);
+            setActiveScreen(parsed.viewMode === '3d' ? '3d' : 'circuit');
+          }
+          hasRestoredInitialRef.current = true;
+          return;
+        }
+      }
+    } catch {}
 
     const defaultPreset = PRESET_CIRCUITS[0];
     setComponents(defaultPreset.components);
     setWires(defaultPreset.wires);
+    hasRestoredInitialRef.current = true;
   }, [addToast]);
+
+  // 2b. Debounced Auto-Save Workspace (only in sandbox mode outside tutorials/real experiments)
+  useEffect(() => {
+    if (!hasRestoredInitialRef.current) return;
+    if (gameMode !== 'sandbox' || tutorialActive || activeRealExperiment) return;
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(
+          AUTOSAVE_STORAGE_KEY,
+          JSON.stringify({
+            components,
+            wires,
+            viewMode,
+            savedAt: Date.now(),
+          })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [components, wires, viewMode, gameMode, tutorialActive, activeRealExperiment]);
 
   const handleStartTutorial = useCallback(() => {
     setActiveScreen('circuit');
@@ -1036,6 +1138,7 @@ export function App() {
               color: newWireColor,
               current: 0,
             };
+            pushSnapshot({ components: componentsRef.current, wires: wiresRef.current });
             setWires((prev) => [...prev, newWire]);
             particleSystemRef.current.triggerConnectSpark(pin.x * gridSize, pin.y * gridSize, newWireColor);
             soundFX.playConnect();
@@ -1054,6 +1157,11 @@ export function App() {
       NativeBridge.haptic('light');
       setSelectedComponentId(comp.id);
       draggingCompIdRef.current = comp.id;
+      dragStartSnapshotRef.current = {
+        components: componentsRef.current,
+        wires: wiresRef.current,
+      };
+      dragStartPosRef.current = { id: comp.id, x: comp.x, y: comp.y };
       dragCompOffsetRef.current = {
         x: comp.x - Math.round(world.x / gridSize),
         y: comp.y - Math.round(world.y / gridSize),
@@ -1140,6 +1248,17 @@ export function App() {
           : c
       )
     );
+    if (draggingCompIdRef.current && dragStartSnapshotRef.current && dragStartPosRef.current) {
+      const movedComp = componentsRef.current.find((c) => c.id === dragStartPosRef.current?.id);
+      if (
+        movedComp &&
+        (movedComp.x !== dragStartPosRef.current.x || movedComp.y !== dragStartPosRef.current.y)
+      ) {
+        pushSnapshot(dragStartSnapshotRef.current);
+      }
+    }
+    dragStartSnapshotRef.current = null;
+    dragStartPosRef.current = null;
     isPanningRef.current = false;
     draggingCompIdRef.current = null;
   };
@@ -1288,9 +1407,8 @@ export function App() {
       properties: { ...meta.defaultProps },
     };
 
+    pushSnapshot({ components: componentsRef.current, wires: wiresRef.current });
     setComponents((prev) => [...prev, newComp]);
-    setSelectedComponentId(newComp.id);
-    soundFX.playConnect();
     particleSystemRef.current.triggerSmoke(gx * gridSize, gy * gridSize);
     addToast('success', `${meta.name} Placed`, `Dropped onto breadboard at (${gx}, ${gy}).`);
   };
@@ -1342,6 +1460,7 @@ export function App() {
       properties: { ...meta.defaultProps },
     };
 
+    pushSnapshot({ components: componentsRef.current, wires: wiresRef.current });
     setComponents((prev) => [...prev, newComp]);
     setSelectedComponentId(newComp.id);
     soundFX.playClick(1.4);
@@ -1367,6 +1486,7 @@ export function App() {
         color: newWireColor,
         current: 0,
       };
+      pushSnapshot({ components: componentsRef.current, wires: wiresRef.current });
       setWires((prev) => [...prev, newWire]);
       soundFX.playConnect();
       NativeBridge.haptic('success');
@@ -1380,6 +1500,7 @@ export function App() {
 
   const handleRotateComponent = (id: string) => {
     NativeBridge.haptic('light');
+    pushSnapshot({ components: componentsRef.current, wires: wiresRef.current });
     setComponents((prev) =>
       prev.map((c) => {
         if (c.id !== id) return c;
@@ -1391,6 +1512,7 @@ export function App() {
 
   const handleDeleteComponent = (id: string) => {
     NativeBridge.haptic('medium');
+    pushSnapshot({ components: componentsRef.current, wires: wiresRef.current });
     setComponents((prev) => prev.filter((c) => c.id !== id));
     setWires((prev) => prev.filter((w) => !w.fromPinId.startsWith(`${id}:`) && !w.toPinId.startsWith(`${id}:`)));
     if (selectedComponentId === id) {
@@ -1400,6 +1522,7 @@ export function App() {
 
   const handleDuplicateComponent = (comp: CircuitComponent) => {
     NativeBridge.haptic('light');
+    pushSnapshot({ components: componentsRef.current, wires: wiresRef.current });
     const newComp: CircuitComponent = {
       ...comp,
       id: `${comp.type}_${Date.now()}`,
@@ -1413,6 +1536,7 @@ export function App() {
 
   const handleRepairComponent = (id: string) => {
     NativeBridge.haptic('medium');
+    pushSnapshot({ components: componentsRef.current, wires: wiresRef.current });
     solverRef.current.repairComponent(id);
     setComponents((prev) =>
       prev.map((c) =>
@@ -1434,6 +1558,7 @@ export function App() {
   };
 
   const handleUpdateComponent = (id: string, partial: Partial<CircuitComponent['properties']>) => {
+    pushSnapshot({ components: componentsRef.current, wires: wiresRef.current });
     setComponents((prev) =>
       prev.map((c) =>
         c.id === id
@@ -1451,6 +1576,9 @@ export function App() {
 
   const handleClearBoard = () => {
     const hadComponents = components.length >= 3;
+    if (componentsRef.current.length > 0 || wiresRef.current.length > 0) {
+      pushSnapshot({ components: componentsRef.current, wires: wiresRef.current });
+    }
     setComponents([]);
     setWires([]);
     setSelectedComponentId(null);
@@ -1463,6 +1591,30 @@ export function App() {
       adService.triggerNaturalBreakInterstitial('clear_circuit').catch(() => {});
     }
   };
+
+  const handleUndo = useCallback(() => {
+    const prevSnap = popUndo({ components: componentsRef.current, wires: wiresRef.current });
+    if (!prevSnap) return;
+    setComponents(prevSnap.components);
+    setWires(prevSnap.wires);
+    setSelectedComponentId(null);
+    setWiringFromPinId(null);
+    solverRef.current.reset();
+    soundFX.playClick(0.95);
+    NativeBridge.haptic('light');
+  }, [popUndo]);
+
+  const handleRedo = useCallback(() => {
+    const nextSnap = popRedo({ components: componentsRef.current, wires: wiresRef.current });
+    if (!nextSnap) return;
+    setComponents(nextSnap.components);
+    setWires(nextSnap.wires);
+    setSelectedComponentId(null);
+    setWiringFromPinId(null);
+    solverRef.current.reset();
+    soundFX.playClick(1.15);
+    NativeBridge.haptic('light');
+  }, [popRedo]);
 
   // 1-Click High-Res PNG Circuit Blueprint Export
   const handleExportImage = () => {
@@ -1537,6 +1689,21 @@ export function App() {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
       if (e.key === ' ' || e.code === 'Space') {
         e.preventDefault();
         setIsSimulating((prev) => !prev);
@@ -1568,7 +1735,7 @@ export function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedComponentId]);
+  }, [selectedComponentId, handleUndo, handleRedo]);
 
   const selectedComponent = components.find((c) => c.id === selectedComponentId) || null;
   const currentChallenge = CHALLENGE_LEVELS[currentLevelIndex];
@@ -1598,6 +1765,7 @@ export function App() {
         onOpenPresets={() => setShowPresetsModal(true)}
         onOpenShare={() => setShowShareModal(true)}
         onOpenPrivacy={() => setShowPrivacyModal(true)}
+        onOpenSparksShop={() => setShowSparksShopModal(true)}
         onExportImage={handleExportImage}
         onClearBoard={handleClearBoard}
         isPro={isPro}
@@ -1633,27 +1801,31 @@ export function App() {
       {/* Main Viewport: Instruments Studio vs 3D WebGL Lab vs 2D Workbench Canvas */}
       {activeScreen === 'instruments' ? (
         <div className="w-full h-full pt-16 pb-16 overflow-y-auto">
-          <InstrumentsDashboard
-            simulation={simResult}
-            isSimulating={isSimulating}
-            onToggleSimulate={() => setIsSimulating((prev) => !prev)}
-            isPro={isPro}
-            onOpenProModal={() => setShowProModal(true)}
-          />
+          <Suspense fallback={<CyberGlassLoader label="Loading Instruments Studio..." />}>
+            <InstrumentsDashboard
+              simulation={simResult}
+              isSimulating={isSimulating}
+              onToggleSimulate={() => setIsSimulating((prev) => !prev)}
+              isPro={isPro}
+              onOpenProModal={() => setShowProModal(true)}
+            />
+          </Suspense>
         </div>
       ) : activeScreen === '3d' || viewMode === '3d' ? (
-        <Lab3DView
-          components={components}
-          wires={wires}
-          simulation={simResult}
-          selectedComponentId={selectedComponentId}
-          onSelectComponent={(id) => setSelectedComponentId(id)}
-          onUpdateComponent={handleUpdateComponent}
-          onAddWire={handleAddWire}
-          onSpawnComponent={handleSpawnComponent}
-          glassTheme={glassTheme}
-          resetCameraTrigger={reset3dCameraTrigger}
-        />
+        <Suspense fallback={<CyberGlassLoader label="Initializing 3D Lab..." />}>
+          <Lab3DView
+            components={components}
+            wires={wires}
+            simulation={simResult}
+            selectedComponentId={selectedComponentId}
+            onSelectComponent={(id) => setSelectedComponentId(id)}
+            onUpdateComponent={handleUpdateComponent}
+            onAddWire={handleAddWire}
+            onSpawnComponent={handleSpawnComponent}
+            glassTheme={glassTheme}
+            resetCameraTrigger={reset3dCameraTrigger}
+          />
+        </Suspense>
       ) : (
         <canvas
           ref={canvasRef}
@@ -1723,6 +1895,36 @@ export function App() {
           className="fixed right-3 sm:right-4 z-20 flex flex-col gap-1.5 bg-slate-950/85 backdrop-blur-2xl border p-1.5 rounded-2xl shadow-2xl pointer-events-auto"
         >
           <button
+            onClick={handleUndo}
+            disabled={!canUndo}
+            className={`min-w-[40px] min-h-[40px] p-2 rounded-xl transition flex items-center justify-center ${
+              canUndo
+                ? 'text-slate-200 hover:bg-white/10 active:scale-95'
+                : 'text-slate-600 cursor-not-allowed opacity-50'
+            }`}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+
+          <button
+            onClick={handleRedo}
+            disabled={!canRedo}
+            className={`min-w-[40px] min-h-[40px] p-2 rounded-xl transition flex items-center justify-center ${
+              canRedo
+                ? 'text-slate-200 hover:bg-white/10 active:scale-95'
+                : 'text-slate-600 cursor-not-allowed opacity-50'
+            }`}
+            title="Redo (Ctrl+Y)"
+            aria-label="Redo"
+          >
+            <Redo2 className="w-4 h-4" />
+          </button>
+
+          <div className="h-px bg-white/10 mx-1" />
+
+          <button
             onClick={() => {
               if (selectedComponentId) {
                 soundFX.playClick(1.25);
@@ -1785,6 +1987,32 @@ export function App() {
             activeScreen === 'challenges' ? 'top-[132px]' : 'top-20'
           } right-3 sm:right-4 z-20 flex flex-col gap-1.5 bg-slate-950/85 backdrop-blur-2xl border border-cyan-500/30 p-1.5 rounded-2xl shadow-2xl`}
         >
+          <button
+            onClick={handleUndo}
+            disabled={!canUndo}
+            className={`p-2 rounded-xl transition ${
+              canUndo ? 'text-slate-200 hover:text-white hover:bg-white/10' : 'text-slate-600 cursor-not-allowed opacity-50'
+            }`}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+
+          <button
+            onClick={handleRedo}
+            disabled={!canRedo}
+            className={`p-2 rounded-xl transition ${
+              canRedo ? 'text-slate-200 hover:text-white hover:bg-white/10' : 'text-slate-600 cursor-not-allowed opacity-50'
+            }`}
+            title="Redo (Ctrl+Y)"
+            aria-label="Redo"
+          >
+            <Redo2 className="w-4 h-4" />
+          </button>
+
+          <div className="h-px bg-white/10 mx-1" />
+
           <button
             onClick={() => {
               soundFX.playClick();
@@ -2161,30 +2389,37 @@ export function App() {
 
       {/* Presets Modal */}
       {showPresetsModal && (
-        <PresetsModal
-          onSelectPreset={(comps, wrs) => {
-            setComponents(comps);
-            setWires(wrs);
-            setSelectedComponentId(null);
-            setWiringFromPinId(null);
-            solverRef.current.reset();
-            particleSystemRef.current.clear();
-            addToast('success', 'Preset Loaded', `Loaded circuit with ${comps.length} components.`);
-          }}
-          onClose={() => setShowPresetsModal(false)}
-          isPro={isPro}
-          onOpenProModal={() => setShowProModal(true)}
-        />
+        <Suspense fallback={<CyberGlassLoader label="Loading Presets..." overlay />}>
+          <PresetsModal
+            onSelectPreset={(comps, wrs) => {
+              setComponents(comps);
+              setWires(wrs);
+              setSelectedComponentId(null);
+              setWiringFromPinId(null);
+              clearHistory();
+              solverRef.current.reset();
+              particleSystemRef.current.clear();
+              addToast('success', 'Circuit Loaded', `Loaded circuit with ${comps.length} components.`);
+            }}
+            onClose={() => setShowPresetsModal(false)}
+            isPro={isPro}
+            onOpenProModal={() => setShowProModal(true)}
+            currentComponents={components}
+            currentWires={wires}
+          />
+        </Suspense>
       )}
 
       {/* Real Lab Viral DIY Experiments Modal */}
       {showRealLabModal && (
-        <RealLabModal
-          onSelectExperiment={handleSelectRealExperiment}
-          onClose={() => setShowRealLabModal(false)}
-          isPro={isPro}
-          onOpenProModal={() => setShowProModal(true)}
-        />
+        <Suspense fallback={<CyberGlassLoader label="Loading Real Lab..." overlay />}>
+          <RealLabModal
+            onSelectExperiment={handleSelectRealExperiment}
+            onClose={() => setShowRealLabModal(false)}
+            isPro={isPro}
+            onOpenProModal={() => setShowProModal(true)}
+          />
+        </Suspense>
       )}
 
       {/* Real-World Environment Simulator Controls (Day/Night, Water Level, Laser Beam) */}
@@ -2199,51 +2434,75 @@ export function App() {
 
       {/* Share / Export Modal */}
       {showShareModal && (
-        <ShareModal
-          components={components}
-          wires={wires}
-          simulation={simResult}
-          oscilloscopeVoltage={simResult.oscilloscopeVoltage}
-          onLoadCircuit={(comps, wrs) => {
-            setComponents(comps);
-            setWires(wrs);
-            setSelectedComponentId(null);
-            setWiringFromPinId(null);
-            solverRef.current.reset();
-            particleSystemRef.current.clear();
-            addToast('success', 'Circuit Imported', 'Loaded custom circuit.');
-          }}
-          onClose={() => setShowShareModal(false)}
-          isPro={isPro}
-          onOpenProModal={() => setShowProModal(true)}
-          onExportBlueprintImage={handleExportImage}
-          canvasElement={canvasRef.current}
-          onPromptRating={() => setShowRatingModal(true)}
-        />
+        <Suspense fallback={<CyberGlassLoader label="Loading Export Studio..." overlay />}>
+          <ShareModal
+            components={components}
+            wires={wires}
+            simulation={simResult}
+            oscilloscopeVoltage={simResult.oscilloscopeVoltage}
+            onLoadCircuit={(comps, wrs) => {
+              setComponents(comps);
+              setWires(wrs);
+              setSelectedComponentId(null);
+              setWiringFromPinId(null);
+              solverRef.current.reset();
+              particleSystemRef.current.clear();
+              addToast('success', 'Circuit Imported', 'Loaded custom circuit.');
+            }}
+            onClose={() => setShowShareModal(false)}
+            isPro={isPro}
+            onOpenProModal={() => setShowProModal(true)}
+            onExportBlueprintImage={handleExportImage}
+            canvasElement={canvasRef.current}
+            onPromptRating={() => setShowRatingModal(true)}
+          />
+        </Suspense>
       )}
 
       {/* Privacy Policy & Google Sites Slide Modal */}
-      <PrivacyPolicyModal
-        isOpen={showPrivacyModal}
-        onClose={() => setShowPrivacyModal(false)}
-      />
+      {showPrivacyModal && (
+        <Suspense fallback={<CyberGlassLoader label="Loading Privacy Policy..." overlay />}>
+          <PrivacyPolicyModal
+            isOpen={showPrivacyModal}
+            onClose={() => setShowPrivacyModal(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Google Play Billing Pro Upgrade Modal */}
-      <ProUpgradeModal
-        isOpen={showProModal}
-        onClose={() => setShowProModal(false)}
-        onSuccess={() => {
-          setIsPro(true);
-          addToast('success', 'Welcome to Pro!', 'All laboratory instruments & levels are unlocked.');
-        }}
-      />
+      {showProModal && (
+        <Suspense fallback={<CyberGlassLoader label="Loading Pro Upgrade..." overlay />}>
+          <ProUpgradeModal
+            isOpen={showProModal}
+            onClose={() => setShowProModal(false)}
+            onSuccess={() => {
+              setIsPro(true);
+              addToast('success', 'Welcome to Pro!', 'All laboratory instruments & levels are unlocked.');
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* Google Play Rating & In-App Review Modal */}
-      <RatingModal
-        isOpen={showRatingModal}
-        onClose={() => setShowRatingModal(false)}
-        onToast={addToast}
-      />
+      {showRatingModal && (
+        <Suspense fallback={<CyberGlassLoader label="Loading Rating..." overlay />}>
+          <RatingModal
+            isOpen={showRatingModal}
+            onClose={() => setShowRatingModal(false)}
+            onToast={addToast}
+          />
+        </Suspense>
+      )}
+
+      {/* Sparks Store Modal */}
+      {showSparksShopModal && (
+        <Suspense fallback={<CyberGlassLoader label="Opening Sparks Store..." overlay />}>
+          <SparksShopModal
+            onClose={() => setShowSparksShopModal(false)}
+            onToast={addToast}
+          />
+        </Suspense>
+      )}
 
       {/* Game-Style Hands-On Interactive Tutorial */}
       <InteractiveTutorial

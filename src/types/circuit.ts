@@ -22,6 +22,9 @@ export type ComponentType =
   | 'gate_not'
   | 'gate_xor'
   | 'timer_555'
+  | 'dc_motor'
+  | 'rgb_led'
+  | 'fuse'
   | 'ground';
 
 export type ComponentCategory =
