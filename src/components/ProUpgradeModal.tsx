@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Crown,
   CheckCircle2,
@@ -13,9 +13,13 @@ import {
   Ban,
   Star,
   Lock,
+  FileText,
+  Package,
+  ShoppingBag,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { billingService } from '../services/billingService';
+import { billingService, ADDON_BUNDLE_ID, ADDON_PRODUCTS, AddonProduct } from '../services/billingService';
+import { gameProgressService } from '../services/gameProgressService';
 import { soundFX } from '../audio/SoundFX';
 import { NativeBridge } from '../utils/nativeBridge';
 
@@ -24,6 +28,7 @@ interface ProUpgradeModalProps {
   onClose: () => void;
   onSuccess?: () => void;
   highlightReason?: string;
+  initialSection?: 'pro' | 'addons';
 }
 
 export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
@@ -31,16 +36,36 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
   onClose,
   onSuccess,
   highlightReason,
+  initialSection = 'pro',
 }) => {
   const [isPro, setIsPro] = useState(billingService.isPro);
   const [loading, setLoading] = useState(false);
+  const [activeAddonId, setActiveAddonId] = useState<string | null>(null);
+  const [ownedAddons, setOwnedAddons] = useState<string[]>(() => billingService.ownedAddons);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const addonsSectionRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isOpen && initialSection === 'addons') {
+      const timer = window.setTimeout(() => {
+        addonsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isOpen, initialSection]);
 
   useEffect(() => {
     const unsub = billingService.onProStatusChange((pro) => {
       setIsPro(pro);
+      setOwnedAddons(billingService.ownedAddons);
     });
-    return unsub;
+    const unsubEntitlement = billingService.onEntitlementChange(() => {
+      setOwnedAddons(billingService.ownedAddons);
+    });
+    return () => {
+      unsub();
+      unsubEntitlement();
+    };
   }, []);
 
   if (!isOpen) return null;
@@ -105,12 +130,13 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
 
     try {
       const res = await billingService.restorePurchases();
-      if (res.isPro) {
+      setOwnedAddons(billingService.ownedAddons);
+      if (res.isPro || (res.ownedAddons && res.ownedAddons.length > 0)) {
         soundFX.playVictory();
         NativeBridge.haptic('success');
         triggerCelebration();
-        setStatusMessage('Active Pro Subscription Restored!');
-        if (onSuccess) onSuccess();
+        setStatusMessage(res.isPro ? 'Active Pro Subscription Restored!' : 'Owned Add-On Packs Restored!');
+        if (onSuccess && res.isPro) onSuccess();
       } else {
         setStatusMessage('No active purchase found for this Google account.');
       }
@@ -118,6 +144,43 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
       setStatusMessage('Restore failed: ' + (e?.message || 'Network error'));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleBuyAddon = async (product: AddonProduct) => {
+    soundFX.playClick();
+    NativeBridge.haptic('medium');
+    setLoading(true);
+    setActiveAddonId(product.id);
+    setStatusMessage(`Connecting to Google Play (${product.title})...`);
+
+    try {
+      const result = await billingService.purchaseAddon(product);
+      if (result.success) {
+        let sparksAwarded = 0;
+        if (product.sparksAmount && (product.consumable || billingService.claimBundleBonusSparksOnce())) {
+          gameProgressService.awardActionXp(0, product.sparksAmount);
+          sparksAwarded = product.sparksAmount;
+        }
+        setOwnedAddons(billingService.ownedAddons);
+        soundFX.playVictory();
+        NativeBridge.haptic('success');
+        triggerCelebration();
+        setStatusMessage(
+          sparksAwarded > 0
+            ? `${product.title} unlocked + ${sparksAwarded.toLocaleString()} Bonus Sparks added!`
+            : `${product.title} unlocked successfully!`
+        );
+      } else if (result.canceled) {
+        setStatusMessage('Purchase canceled.');
+      } else {
+        setStatusMessage(result.message || 'Purchase could not be completed.');
+      }
+    } catch (e: any) {
+      setStatusMessage('Error: ' + (e?.message || 'Transaction failed'));
+    } finally {
+      setLoading(false);
+      setActiveAddonId(null);
     }
   };
 
@@ -277,16 +340,13 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
                   <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-slate-950 text-amber-300 uppercase tracking-wider">
                     BEST VALUE • ONE-TIME
                   </span>
-                  <span className="text-[11px] font-bold text-slate-800 line-through">
-                    {billingService.originalPriceDisplay}
-                  </span>
                 </div>
                 <div className="text-lg font-black text-slate-950 mt-1 flex items-baseline gap-1.5">
-                  <span>{billingService.lifetimePriceDisplay}</span>
-                  <span className="text-xs font-bold text-slate-800">Lifetime (Pay Once, Keep Forever)</span>
+                  <span>Get ElectroLab Pro</span>
+                  <span className="text-xs font-bold text-slate-800">(Lifetime • Keep Forever)</span>
                 </div>
                 <p className="text-[11px] text-slate-900 font-semibold mt-0.5">
-                  No monthly auto-debit &bull; Instant permanent unlock &bull; All future updates included
+                  Tap to buy on Google Play &bull; No monthly auto-debit &bull; All future updates included
                 </p>
               </div>
 
@@ -309,7 +369,7 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
                   <span className="text-xs font-bold text-white">Monthly Student Pass</span>
                 </div>
                 <div className="text-xs text-slate-400 mt-0.5">
-                  {billingService.priceDisplay} &bull; Cancel anytime with 1 tap in Google Play
+                  Tap to buy on Google Play &bull; Cancel anytime with 1 tap
                 </div>
               </div>
 
@@ -335,6 +395,117 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
             </div>
           </div>
         )}
+
+        {/* Separate Section: Single One-Time Complete Lab Add-On Pack (Not included in Monthly Pro or Pro Lifetime) */}
+        <div
+          ref={addonsSectionRef}
+          className={`mt-5 pt-4 border-t border-white/10 rounded-2xl transition ${
+            initialSection === 'addons' ? 'ring-1 ring-amber-400/50 bg-amber-500/[0.04] p-3 -mx-1' : ''
+          }`}
+        >
+          <div className="flex items-center justify-between mb-2.5">
+            <div className="flex items-center gap-2">
+              <div className="p-1.5 rounded-lg bg-cyan-500/15 border border-cyan-400/30">
+                <ShoppingBag className="w-3.5 h-3.5 text-cyan-400" />
+              </div>
+              <div>
+                <h3 className="text-xs font-black text-white uppercase tracking-wider">
+                  Complete Add-On Pack (Separate One-Time)
+                </h3>
+                <p className="text-[10px] text-slate-400">
+                  Not included in Monthly or Lifetime Pro &bull; Buy once, keep forever
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {ADDON_PRODUCTS.map((item) => {
+            const isOwned = ownedAddons.includes(ADDON_BUNDLE_ID);
+            const isBusy = loading && activeAddonId === item.id;
+
+            return (
+              <div
+                key={item.id}
+                className={`p-3.5 rounded-2xl border transition ${
+                  isOwned
+                    ? 'bg-emerald-950/25 border-emerald-500/40'
+                    : 'bg-gradient-to-br from-cyan-950/40 via-slate-900/90 to-slate-950 border-cyan-400/50 shadow-[0_0_24px_rgba(34,211,238,0.12)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="p-2 rounded-xl border text-cyan-300 bg-cyan-500/15 border-cyan-400/30 shrink-0">
+                      <Package className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-sm font-black text-white">{item.title}</span>
+                        {isOwned ? (
+                          <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/50 uppercase tracking-wide flex items-center gap-1">
+                            <CheckCircle2 className="w-2.5 h-2.5 text-emerald-400" />
+                            <span>UNLOCKED</span>
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 uppercase tracking-wide">
+                            {item.badge}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-slate-400 mt-0.5">
+                        One single payment unlocks all 5 add-ons permanently
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* All 5 Included Items */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mb-3">
+                  {[
+                    { icon: Zap, color: 'text-amber-400', label: '2,000 Bonus Sparks (500 + 1,500)' },
+                    { icon: Cpu, color: 'text-cyan-400', label: 'Logic Gates & ICs Pack (Truth Tables)' },
+                    { icon: Sparkles, color: 'text-purple-400', label: 'Power & Sensors Pack (Relay, LDR)' },
+                    { icon: FileText, color: 'text-emerald-400', label: 'Multi-Page PDF Lab Report & BOM' },
+                  ].map((perk, idx) => {
+                    const PerkIcon = perk.icon;
+                    return (
+                      <div
+                        key={idx}
+                        className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white/[0.04] border border-white/5 text-[11px] text-slate-200"
+                      >
+                        <PerkIcon className={`w-3.5 h-3.5 shrink-0 ${perk.color}`} />
+                        <span className="truncate">{perk.label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  onClick={() => handleBuyAddon(item)}
+                  disabled={loading || isOwned}
+                  className={`w-full py-2.5 px-4 rounded-xl text-xs font-black transition active:scale-[0.98] flex items-center justify-center gap-2 ${
+                    isOwned
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/50 cursor-default'
+                      : 'bg-gradient-to-r from-cyan-400 to-blue-500 hover:from-cyan-300 hover:to-blue-400 text-slate-950 shadow-lg shadow-cyan-500/25 disabled:opacity-50'
+                  }`}
+                >
+                  {isBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : isOwned ? (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>All Add-Ons Unlocked Forever</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShoppingBag className="w-4 h-4" />
+                      <span>Buy Complete Add-On Pack (Google Play)</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            );
+          })}
+        </div>
 
         {/* Footer Guarantee */}
         <p className="text-[10px] text-slate-500 text-center mt-3">

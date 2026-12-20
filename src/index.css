@@ -215,6 +215,26 @@
   background: rgba(8, 14, 28, 0.94);
 }
 
+/* MID-RANGE ANDROID GPU (Mali-G72/G52, Adreno 5xx/61x): cap heavy 20-28px blurs over live WebGL */
+[data-perf="mid"] .glass-panel,
+[data-perf="mid"] .glass-panel-glow,
+[data-perf="mid"] .glass-pill,
+[data-perf="mid"] .glass-button,
+[data-perf="mid"] .glass-modal,
+[data-perf="mid"] .glass-input,
+[data-perf="mid"] .game-card,
+[data-perf="mid"] [class*="backdrop-blur"] {
+  backdrop-filter: blur(6px) !important;
+  -webkit-backdrop-filter: blur(6px) !important;
+}
+
+[data-perf="mid"] .glass-panel,
+[data-perf="mid"] .glass-panel-glow,
+[data-perf="mid"] .glass-modal,
+[data-perf="mid"] .game-card {
+  background: rgba(8, 14, 28, 0.88);
+}
+
 /* ==========================================================================
    TACTILE 3D GAME UI SYSTEM (Raised 3D Lips, Carbon-Slate Panels, Juice)
    ========================================================================== */

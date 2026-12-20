@@ -4,6 +4,7 @@ import { COMPONENT_REGISTRY, ComponentMeta } from '../engine/ComponentRegistry';
 import { ComponentIcon3D } from './icons3d/ComponentIcon3D';
 import { GLASS_THEMES } from '../theme/glassTheme';
 import { useI18n } from '../services/i18nService';
+import { billingService } from '../services/billingService';
 import { soundFX } from '../audio/SoundFX';
 import { NativeBridge } from '../utils/nativeBridge';
 import {
@@ -26,7 +27,9 @@ import {
 interface ComponentDrawerProps {
   onSpawnComponent: (type: ComponentType) => void;
   isPro?: boolean;
-  onOpenProModal?: () => void;
+  hasLogicPack?: boolean;
+  hasSensorsPack?: boolean;
+  onOpenProModal?: (reason?: string) => void;
   activeScreen?: string;
   glassTheme?: GlassTheme;
   onOpenChange?: (isOpen: boolean) => void;
@@ -47,12 +50,16 @@ const CATEGORY_TABS: { id: 'all' | ComponentCategory; label: string; icon: React
 export const ComponentDrawer: React.FC<ComponentDrawerProps> = ({
   onSpawnComponent,
   isPro = false,
+  hasLogicPack,
+  hasSensorsPack,
   onOpenProModal,
   activeScreen: _activeScreen = 'circuit',
   glassTheme = 'cyber',
   onOpenChange,
   onLayoutChange,
 }) => {
+  const logicPackUnlocked = hasLogicPack ?? billingService.hasLogicPack();
+  const sensorsPackUnlocked = hasSensorsPack ?? billingService.hasSensorsPack();
   const { t } = useI18n();
   const theme = GLASS_THEMES[glassTheme] || GLASS_THEMES.cyber;
   const [isOpen, setIsOpen] = useState<boolean>(() =>
@@ -117,11 +124,28 @@ export const ComponentDrawer: React.FC<ComponentDrawerProps> = ({
     return activeCategory === 'all' || comp.category === activeCategory;
   });
 
+  const isComponentLocked = (comp: ComponentMeta): boolean => {
+    if (!comp.isPro) return false;
+    if (billingService.isLogicComponent(comp.type)) return !logicPackUnlocked;
+    if (billingService.isSensorsComponent(comp.type)) return !sensorsPackUnlocked;
+    return !billingService.canAccessComponent(comp.type, comp.isPro);
+  };
+
+  const getLockReason = (comp: ComponentMeta): string => {
+    if (billingService.isLogicComponent(comp.type)) {
+      return `Unlock ${comp.name} with EITHER ElectroLab Pro OR the one-time Logic Gates & ICs Pack.`;
+    }
+    if (billingService.isSensorsComponent(comp.type)) {
+      return `Unlock ${comp.name} with EITHER ElectroLab Pro OR the one-time Power & Sensors Pack.`;
+    }
+    return `Unlock ${comp.name} with ElectroLab Pro.`;
+  };
+
   const handleSpawn = (comp: ComponentMeta) => {
-    if (comp.isPro && !isPro) {
+    if (isComponentLocked(comp)) {
       soundFX.playClick();
       NativeBridge.haptic('warning');
-      onOpenProModal?.();
+      onOpenProModal?.(getLockReason(comp));
       return;
     }
     soundFX.playConnect();
@@ -130,11 +154,11 @@ export const ComponentDrawer: React.FC<ComponentDrawerProps> = ({
   };
 
   const handleDragStart = (e: React.DragEvent<HTMLDivElement>, comp: ComponentMeta) => {
-    if (comp.isPro && !isPro) {
+    if (isComponentLocked(comp)) {
       e.preventDefault();
       soundFX.playClick();
       NativeBridge.haptic('warning');
-      onOpenProModal?.();
+      onOpenProModal?.(getLockReason(comp));
       return;
     }
     e.dataTransfer.setData('application/electrolab-component', comp.type);
@@ -322,7 +346,10 @@ export const ComponentDrawer: React.FC<ComponentDrawerProps> = ({
         >
           {filteredComponents.map((comp) => {
             const shortName = comp.name.split('(')[0].trim();
-            const isLocked = comp.isPro && !isPro;
+            const isLogic = billingService.isLogicComponent(comp.type);
+            const isSensor = billingService.isSensorsComponent(comp.type);
+            const isPackComp = isLogic || isSensor;
+            const isLocked = isComponentLocked(comp);
             const ratingBadge = getRatingBadge(comp);
             return (
               <div
@@ -332,7 +359,9 @@ export const ComponentDrawer: React.FC<ComponentDrawerProps> = ({
                 onClick={() => handleSpawn(comp)}
                 className={`group relative shrink-0 flex flex-col items-center justify-center p-2 rounded-2xl bg-gradient-to-b from-[#17233b] to-[#0a101d] hover:from-[#1d2c4a] hover:to-[#0f172a] border border-b-[5px] shadow-lg cursor-grab active:cursor-grabbing select-none transition-all duration-150 ease-out hover:-translate-y-1 hover:scale-[1.03] active:translate-y-[3px] active:border-b-[2px] ${
                   isLocked
-                    ? 'border-amber-400/40 border-b-amber-900 hover:border-amber-300/75'
+                    ? isPackComp
+                      ? 'border-cyan-400/45 border-b-cyan-900 hover:border-cyan-300/80'
+                      : 'border-amber-400/40 border-b-amber-900 hover:border-amber-300/75'
                     : 'border-cyan-400/25 border-b-slate-950 hover:border-cyan-400/80 hover:shadow-[0_0_20px_rgba(34,211,238,0.28)]'
                 } ${isExpanded ? 'w-full h-[90px]' : 'w-[82px] h-[86px]'}`}
                 title={comp.description}
@@ -347,11 +376,17 @@ export const ComponentDrawer: React.FC<ComponentDrawerProps> = ({
                   {ratingBadge}
                 </div>
 
-                {/* Pro Lock Badge */}
+                {/* Pro / Pack Lock Badge */}
                 {isLocked && (
-                  <div className="absolute top-1 right-1 flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-amber-500/25 border border-amber-400/50 text-[8px] font-mono text-amber-300 font-bold">
-                    <Crown className="w-2.5 h-2.5 text-amber-400" />
-                    <span>PRO</span>
+                  <div
+                    className={`absolute top-1 right-1 flex items-center gap-0.5 px-1 py-0.5 rounded-md border text-[8px] font-mono font-bold ${
+                      isPackComp
+                        ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                        : 'bg-amber-500/25 border-amber-400/50 text-amber-300'
+                    }`}
+                  >
+                    <Crown className={`w-2.5 h-2.5 ${isPackComp ? 'text-cyan-300' : 'text-amber-400'}`} />
+                    <span>{isPackComp ? 'PACK' : 'PRO'}</span>
                   </div>
                 )}
 

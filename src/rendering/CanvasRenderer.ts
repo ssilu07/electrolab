@@ -15,7 +15,7 @@ import {
 } from '../types/circuit';
 import { getComponentPins } from '../engine/ComponentRegistry';
 import { ParticleSystem } from '../engine/Particles';
-import { gameProgressService } from '../services/gameProgressService';
+import { gameProgressService, getBoardThemeConfig } from '../services/gameProgressService';
 
 // IEC 60062 resistor color codes
 const RESISTOR_COLORS = [
@@ -175,53 +175,51 @@ export class CanvasRenderer {
     } else {
       // Deep matte obsidian PCB / perfboard surface (themed by Sparks Store)
       const boardStyle = gameProgressService.getState().equippedBoardStyle;
-      const bgFill =
-        boardStyle === 'board_blueprint'
-          ? '#071b36'
-          : boardStyle === 'board_gold_pcb'
-          ? '#061712'
-          : boardStyle === 'board_neon_matrix'
-          ? '#03120b'
-          : '#060a14';
-      const glowInner =
-        boardStyle === 'board_blueprint'
-          ? 'rgba(56, 189, 248, 0.14)'
-          : boardStyle === 'board_gold_pcb'
-          ? 'rgba(251, 191, 36, 0.11)'
-          : boardStyle === 'board_neon_matrix'
-          ? 'rgba(34, 197, 94, 0.13)'
-          : 'rgba(14, 165, 233, 0.09)';
-      const padRing =
-        boardStyle === 'board_gold_pcb'
-          ? 'rgba(217, 119, 6, 0.45)'
-          : boardStyle === 'board_neon_matrix'
-          ? 'rgba(34, 197, 94, 0.4)'
-          : boardStyle === 'board_blueprint'
-          ? 'rgba(56, 189, 248, 0.4)'
-          : 'rgba(51, 65, 85, 0.45)';
+      const boardTheme = getBoardThemeConfig(boardStyle);
+      const isLightBoard = boardStyle === 'board_diamond_white';
 
-      ctx.fillStyle = bgFill;
+      ctx.fillStyle = boardTheme.canvasBg;
       ctx.fillRect(startX, startY, endX - startX, endY - startY);
 
       // Subtle ambient studio glow centered on the board
       const centerGlow = ctx.createRadialGradient(0, 0, 20, 0, 0, Math.max(width, height) * 0.55);
-      centerGlow.addColorStop(0, glowInner);
-      centerGlow.addColorStop(0.5, 'rgba(30, 58, 138, 0.04)');
+      centerGlow.addColorStop(0, boardTheme.glowInner);
+      centerGlow.addColorStop(0.5, boardTheme.glowMid);
       centerGlow.addColorStop(1, 'rgba(6, 10, 20, 0)');
       ctx.fillStyle = centerGlow;
       ctx.fillRect(startX, startY, endX - startX, endY - startY);
+
+      // Optional subtle grid lines for clean studio white, carbon stealth & blueprint mats
+      if (isLightBoard || boardStyle === 'board_carbon_pro' || boardStyle === 'board_blueprint') {
+        ctx.strokeStyle = isLightBoard
+          ? 'rgba(148, 163, 184, 0.35)'
+          : boardStyle === 'board_carbon_pro'
+          ? 'rgba(34, 211, 238, 0.08)'
+          : 'rgba(56, 189, 248, 0.12)';
+        ctx.lineWidth = 1 / zoom;
+        ctx.beginPath();
+        for (let x = startX; x <= endX; x += gridSize) {
+          ctx.moveTo(x, startY);
+          ctx.lineTo(x, endY);
+        }
+        for (let y = startY; y <= endY; y += gridSize) {
+          ctx.moveTo(startX, y);
+          ctx.lineTo(endX, y);
+        }
+        ctx.stroke();
+      }
 
       // Crisp perfboard recessed socket holes with subtle metallic bevel
       for (let x = startX; x <= endX; x += gridSize) {
         for (let y = startY; y <= endY; y += gridSize) {
           // Outer bevel ring
-          ctx.fillStyle = padRing;
+          ctx.fillStyle = boardTheme.padRing;
           ctx.beginPath();
           ctx.arc(x, y, 3.0, 0, Math.PI * 2);
           ctx.fill();
 
           // Deep socket cavity
-          ctx.fillStyle = '#02050c';
+          ctx.fillStyle = boardTheme.socketHole;
           ctx.beginPath();
           ctx.arc(x, y, 2.2, 0, Math.PI * 2);
           ctx.fill();
@@ -229,14 +227,14 @@ export class CanvasRenderer {
       }
 
       // Subtle PCB power rail guide lines
-      ctx.strokeStyle = 'rgba(239, 68, 68, 0.14)';
+      ctx.strokeStyle = boardTheme.railPos;
       ctx.lineWidth = 1.5 / zoom;
       ctx.beginPath();
       ctx.moveTo(startX, -gridSize * 6);
       ctx.lineTo(endX, -gridSize * 6);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.strokeStyle = boardTheme.railNeg;
       ctx.beginPath();
       ctx.moveTo(startX, gridSize * 6);
       ctx.lineTo(endX, gridSize * 6);
@@ -301,6 +299,7 @@ export class CanvasRenderer {
         // Neon glow color: themed by Sparks Store or wire color
         const wireStyle = gameProgressService.getState().equippedWireStyle;
         const baseWireColor = wire.color || '#38bdf8';
+        const rgbHue = ((simulation.simTime || 0) * 140) % 360;
         const neonColor = isHot
           ? '#ef4444'
           : wireStyle === 'wire_neon_cyan'
@@ -309,6 +308,12 @@ export class CanvasRenderer {
           ? '#e879f9'
           : wireStyle === 'wire_gold_trace'
           ? '#fbbf24'
+          : wireStyle === 'wire_plasma_pulse'
+          ? '#a855f7'
+          : wireStyle === 'wire_braided_copper'
+          ? '#fb923c'
+          : wireStyle === 'wire_rgb_flow'
+          ? `hsl(${rgbHue.toFixed(0)}, 95%, 62%)`
           : baseWireColor === '#64748b'
           ? '#38bdf8'
           : baseWireColor === '#ef4444'
@@ -316,6 +321,33 @@ export class CanvasRenderer {
           : baseWireColor === '#f59e0b'
           ? '#38bdf8'
           : baseWireColor;
+
+        // Build animated gradient strokes for premium Sparks Store wire skins
+        let wireStrokeStyle: string | CanvasGradient = isHot ? '#ef4444' : isLiveCurrent ? neonColor : baseWireColor;
+        if (!isHot && (wireStyle === 'wire_plasma_pulse' || wireStyle === 'wire_braided_copper' || wireStyle === 'wire_rgb_flow')) {
+          const grad = ctx.createLinearGradient(p1x, p1y, p2x, p2y);
+          const animShift = ((simulation.simTime || 0) * 0.9) % 1;
+          if (wireStyle === 'wire_plasma_pulse') {
+            const cA = '#06b6d4';
+            const cB = '#a855f7';
+            const cC = '#f472b6';
+            grad.addColorStop(0, animShift < 0.5 ? cA : cB);
+            grad.addColorStop(0.5, animShift < 0.5 ? cB : cC);
+            grad.addColorStop(1, animShift < 0.5 ? cC : cA);
+          } else if (wireStyle === 'wire_braided_copper') {
+            grad.addColorStop(0, '#9a3412');
+            grad.addColorStop(0.35, '#fb923c');
+            grad.addColorStop(0.65, '#fda4af');
+            grad.addColorStop(1, '#b45309');
+          } else {
+            // Rainbow RGB Flow
+            grad.addColorStop(0, `hsl(${(rgbHue + 0) % 360}, 95%, 60%)`);
+            grad.addColorStop(0.33, `hsl(${(rgbHue + 120) % 360}, 95%, 60%)`);
+            grad.addColorStop(0.66, `hsl(${(rgbHue + 240) % 360}, 95%, 60%)`);
+            grad.addColorStop(1, `hsl(${(rgbHue + 360) % 360}, 95%, 60%)`);
+          }
+          wireStrokeStyle = grad;
+        }
 
         // 1. Soft 3D drop shadow on breadboard
         ctx.beginPath();
@@ -332,7 +364,7 @@ export class CanvasRenderer {
           ctx.beginPath();
           ctx.moveTo(p1x, p1y);
           ctx.quadraticCurveTo(midX, midY, p2x, p2y);
-          ctx.strokeStyle = neonColor;
+          ctx.strokeStyle = isHot ? '#ef4444' : wireStrokeStyle;
           ctx.globalAlpha = isHot ? 0.55 : 0.24 + currentIntensity * 0.24;
           ctx.lineWidth = isHot ? 14 : 11;
           ctx.lineCap = 'round';
@@ -347,7 +379,7 @@ export class CanvasRenderer {
         ctx.beginPath();
         ctx.moveTo(p1x, p1y);
         ctx.quadraticCurveTo(midX, midY, p2x, p2y);
-        ctx.strokeStyle = isHot ? '#ef4444' : isLiveCurrent ? neonColor : baseWireColor;
+        ctx.strokeStyle = wireStrokeStyle;
         ctx.lineWidth = isLiveCurrent ? 4.4 : 4.2;
         ctx.lineCap = 'round';
         if (isLiveCurrent || isHot) {
@@ -356,6 +388,20 @@ export class CanvasRenderer {
         }
         ctx.stroke();
         ctx.restore();
+
+        // 3b. Woven braided highlight dashes for Copper Studio Lead
+        if (!isHot && wireStyle === 'wire_braided_copper') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(p1x, p1y);
+          ctx.quadraticCurveTo(midX, midY, p2x, p2y);
+          ctx.setLineDash([4, 5]);
+          ctx.strokeStyle = 'rgba(255, 237, 213, 0.65)';
+          ctx.lineWidth = 2.1;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+          ctx.restore();
+        }
 
         // 4. White-Hot Luminous Center Filament / Specular Spine
         ctx.beginPath();

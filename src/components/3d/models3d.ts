@@ -1,6 +1,37 @@
 import * as THREE from 'three';
 import { CircuitComponent, CircuitWire, SimulationResult } from '../../types/circuit';
 import { getComponentPins } from '../../engine/ComponentRegistry';
+import type { PerfTier } from '../../utils/devicePerf';
+
+export interface Build3DOptions {
+  perfTier?: PerfTier;
+  allowPointLight?: boolean;
+}
+
+// Shared cache for IC silkscreen CanvasTextures to avoid re-creating & leaking VRAM
+const icLabelTextureCache = new Map<string, THREE.CanvasTexture>();
+
+function getIcLabelTexture(labelText: string): THREE.CanvasTexture {
+  const cached = icLabelTextureCache.get(labelText);
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 48;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#18181b';
+    ctx.fillRect(0, 0, 128, 48);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 20px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(labelText, 64, 24);
+  }
+  const labelTex = new THREE.CanvasTexture(canvas);
+  labelTex.userData = { shared: true };
+  icLabelTextureCache.set(labelText, labelTex);
+  return labelTex;
+}
 
 // Resistor IEC color map
 const BAND_COLORS: number[] = [
@@ -37,8 +68,11 @@ export function getResistorColorBands(resistance: number = 330): number[] {
 export function buildComponent3D(
   comp: CircuitComponent,
   sim: SimulationResult,
-  isSelected: boolean
+  isSelected: boolean,
+  options?: Build3DOptions
 ): THREE.Group {
+  const perfTier: PerfTier = options?.perfTier ?? 'high';
+  const allowPointLight = options?.allowPointLight ?? perfTier === 'high';
   const group = new THREE.Group();
   group.name = `comp_${comp.id}`;
   group.position.set(comp.x, 0, comp.y);
@@ -101,7 +135,7 @@ export function buildComponent3D(
             color: 0x0f172a,
             metalness: 0.55,
             roughness: 0.28,
-            clearcoat: 0.7,
+            clearcoat: perfTier === 'low' ? 0 : 0.7,
             clearcoatRoughness: 0.2,
           });
       const bodyGeo = new THREE.BoxGeometry(2.8, 1.4, 1.65);
@@ -117,7 +151,7 @@ export function buildComponent3D(
           color: 0xf59e0b,
           metalness: 0.6,
           roughness: 0.22,
-          clearcoat: 0.6,
+          clearcoat: perfTier === 'low' ? 0 : 0.6,
         });
         const stripe = new THREE.Mesh(stripeGeo, stripeMat);
         stripe.position.y = 0.72;
@@ -225,7 +259,7 @@ export function buildComponent3D(
         color: bodyColor,
         roughness: 0.38,
         metalness: 0.08,
-        clearcoat: isBlown ? 0 : 0.45,
+        clearcoat: isBlown || perfTier === 'low' ? 0 : 0.45,
       });
 
       const bodyGeo = new THREE.CylinderGeometry(0.35, 0.35, 1.45, 20);
@@ -381,47 +415,56 @@ export function buildComponent3D(
             emissive: isLit ? baseHex : 0x000000,
             emissiveIntensity: isLit ? 1.2 * intensity : 0,
             transparent: true,
-            opacity: 0.85,
-            roughness: 0.1,
-            metalness: 0.1,
-            transmission: 0.3,
+            opacity: isLit ? 0.94 : 0.82,
+            roughness: 0.12,
+            metalness: 0.08,
+            clearcoat: perfTier === 'low' ? 0 : 0.8,
+            clearcoatRoughness: 0.12,
           });
 
       // Cylindrical base + hemispherical dome
-      const cylGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.7, 24);
+      const cylGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.7, perfTier === 'low' ? 12 : 20);
       const cyl = new THREE.Mesh(cylGeo, ledMat);
       cyl.position.y = 0.55;
-      cyl.castShadow = true;
+      cyl.castShadow = perfTier !== 'low';
       group.add(cyl);
 
-      const domeGeo = new THREE.SphereGeometry(0.38, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2);
+      const domeGeo = new THREE.SphereGeometry(0.38, perfTier === 'low' ? 12 : 20, perfTier === 'low' ? 8 : 14, 0, Math.PI * 2, 0, Math.PI / 2);
       const dome = new THREE.Mesh(domeGeo, ledMat);
       dome.position.y = 0.9;
       group.add(dome);
 
       // Flange rim at bottom
-      const rimGeo = new THREE.CylinderGeometry(0.44, 0.44, 0.1, 24);
+      const rimGeo = new THREE.CylinderGeometry(0.44, 0.44, 0.1, perfTier === 'low' ? 12 : 20);
       const rim = new THREE.Mesh(rimGeo, ledMat);
       rim.position.y = 0.22;
       group.add(rim);
 
-      // Real 3D PointLight emission + ESD mat halo in the 3D scene!
-      if (isLit) {
-        const ledLight = new THREE.PointLight(baseHex, 1.8 * intensity, 7);
-        ledLight.position.set(0, 1.15, 0);
-        group.add(ledLight);
+      // Always allocate lightweight halo ring (toggled via visibility for zero-rebuild sim updates)
+      const haloGeo = new THREE.RingGeometry(0.46, 0.96, perfTier === 'low' ? 16 : 24);
+      haloGeo.rotateX(-Math.PI / 2);
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: baseHex,
+        transparent: true,
+        opacity: isLit ? Math.min(0.65, 0.25 + intensity * 0.2) : 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const halo = new THREE.Mesh(haloGeo, haloMat);
+      halo.position.y = 0.04;
+      halo.visible = isLit;
+      group.add(halo);
 
-        const haloGeo = new THREE.RingGeometry(0.46, 0.92, 24);
-        haloGeo.rotateX(-Math.PI / 2);
-        const haloMat = new THREE.MeshBasicMaterial({
-          color: baseHex,
-          transparent: true,
-          opacity: Math.min(0.65, 0.25 + intensity * 0.2),
-          side: THREE.DoubleSide,
-        });
-        const halo = new THREE.Mesh(haloGeo, haloMat);
-        halo.position.y = 0.04;
-        group.add(halo);
+      let ledLight: THREE.PointLight | null = null;
+      if (allowPointLight && !isBlown) {
+        ledLight = new THREE.PointLight(baseHex, isLit ? 1.8 * intensity : 0, 7);
+        ledLight.position.set(0, 1.15, 0);
+        ledLight.visible = isLit;
+        group.add(ledLight);
+      }
+
+      if (!isBlown) {
+        group.userData.ledRefs = { mat: ledMat, halo, haloMat, light: ledLight, baseHex };
       }
 
       group.add(createLeadPin(-1, 0), createLeadPin(1, 0));
@@ -533,11 +576,12 @@ export function buildComponent3D(
         ? charredMat
         : new THREE.MeshPhysicalMaterial({
             color: 0x0284c7,
-            transmission: 0.6,
-            roughness: 0.2,
-            metalness: 0.1,
+            roughness: 0.18,
+            metalness: 0.08,
+            clearcoat: perfTier === 'low' ? 0 : 0.7,
             transparent: true,
-            opacity: 0.85,
+            opacity: 0.62,
+            depthWrite: false,
           });
       const relayMesh = new THREE.Mesh(relayGeo, relayMat);
       relayMesh.position.y = 0.7;
@@ -620,18 +664,21 @@ export function buildComponent3D(
       hole.position.y = 0.71;
       group.add(hole);
 
-      // Sound pulsation rings when buzzer active
-      if (sim.buzzerActive && !isBlown) {
-        const ringGeo = new THREE.RingGeometry(0.35, 0.55, 24);
+      // Sound pulsation ring when buzzer active (toggled via visibility for in-place updates)
+      if (!isBlown) {
+        const ringGeo = new THREE.RingGeometry(0.35, 0.55, 20);
         ringGeo.rotateX(-Math.PI / 2);
         const ringMat = new THREE.MeshBasicMaterial({
           color: 0x06b6d4,
           transparent: true,
           opacity: 0.7,
+          depthWrite: false,
         });
         const soundWave = new THREE.Mesh(ringGeo, ringMat);
         soundWave.position.y = 0.85;
+        soundWave.visible = Boolean(sim.buzzerActive);
         group.add(soundWave);
+        group.userData.buzzerRing = soundWave;
       }
 
       group.add(createLeadPin(-1, 0), createLeadPin(1, 0));
@@ -673,6 +720,7 @@ export function buildComponent3D(
         rotorGroup.add(blade);
       }
       group.add(rotorGroup);
+      group.userData.motorRefs = { rotor: rotorGroup, bladeMat };
       group.add(createLeadPin(-2, 0), createLeadPin(2, 0));
       break;
     }
@@ -708,16 +756,20 @@ export function buildComponent3D(
       domeMesh.position.y = 0.55;
       group.add(domeMesh);
 
-      if (isLit) {
-        const glowGeo = new THREE.SphereGeometry(0.82, 16, 12);
-        const glowMat = new THREE.MeshBasicMaterial({
-          color: mixedColor,
-          transparent: true,
-          opacity: 0.28,
-        });
-        const glowMesh = new THREE.Mesh(glowGeo, glowMat);
-        glowMesh.position.y = 0.55;
-        group.add(glowMesh);
+      const glowGeo = new THREE.SphereGeometry(0.82, 14, 10);
+      const glowMat = new THREE.MeshBasicMaterial({
+        color: mixedColor,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      });
+      const glowMesh = new THREE.Mesh(glowGeo, glowMat);
+      glowMesh.position.y = 0.55;
+      glowMesh.visible = isLit;
+      group.add(glowMesh);
+
+      if (!isBlown) {
+        group.userData.rgbLedRefs = { domeMat, glow: glowMesh, glowMat };
       }
 
       group.add(createLeadPin(-2, -1), createLeadPin(-2, 0), createLeadPin(-2, 1), createLeadPin(2, 0));
@@ -806,20 +858,7 @@ export function buildComponent3D(
           ? '74HC04'
           : '74HC86';
 
-      const canvas = document.createElement('canvas');
-      canvas.width = 128;
-      canvas.height = 48;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = '#18181b';
-        ctx.fillRect(0, 0, 128, 48);
-        ctx.fillStyle = '#cbd5e1';
-        ctx.font = 'bold 20px monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(labelText, 64, 24);
-      }
-      const labelTex = new THREE.CanvasTexture(canvas);
+      const labelTex = getIcLabelTexture(labelText);
       const labelMat = new THREE.MeshBasicMaterial({ map: labelTex });
       const labelGeo = new THREE.PlaneGeometry(1.4, 0.5);
       labelGeo.rotateX(-Math.PI / 2);
@@ -925,12 +964,104 @@ function createBentLead(
 /**
  * Builds a 3D curved silicone jumper wire between two pin coordinates
  */
+function getWireStyleMaterialProps(
+  wireStyle: string | undefined,
+  baseHex: number,
+  isOverheating: boolean
+): {
+  color: number;
+  emissive: number;
+  emissiveIntensity: number;
+  metalness: number;
+  roughness: number;
+  animatedMode: 'none' | 'plasma' | 'rgb';
+} {
+  if (isOverheating) {
+    return {
+      color: 0xff3b30,
+      emissive: 0xff2200,
+      emissiveIntensity: 0.9,
+      metalness: 0.15,
+      roughness: 0.35,
+      animatedMode: 'none',
+    };
+  }
+
+  switch (wireStyle) {
+    case 'wire_neon_cyan':
+      return {
+        color: 0x22d3ee,
+        emissive: 0x06b6d4,
+        emissiveIntensity: 0.55,
+        metalness: 0.25,
+        roughness: 0.25,
+        animatedMode: 'none',
+      };
+    case 'wire_cyber_magenta':
+      return {
+        color: 0xe879f9,
+        emissive: 0xa855f7,
+        emissiveIntensity: 0.55,
+        metalness: 0.25,
+        roughness: 0.25,
+        animatedMode: 'none',
+      };
+    case 'wire_gold_trace':
+      return {
+        color: 0xfbbf24,
+        emissive: 0x78350f,
+        emissiveIntensity: 0.22,
+        metalness: 0.9,
+        roughness: 0.22,
+        animatedMode: 'none',
+      };
+    case 'wire_plasma_pulse':
+      return {
+        color: 0x38bdf8,
+        emissive: 0xa855f7,
+        emissiveIntensity: 0.72,
+        metalness: 0.35,
+        roughness: 0.22,
+        animatedMode: 'plasma',
+      };
+    case 'wire_braided_copper':
+      return {
+        color: 0xd97757,
+        emissive: 0x431407,
+        emissiveIntensity: 0.16,
+        metalness: 0.88,
+        roughness: 0.32,
+        animatedMode: 'none',
+      };
+    case 'wire_rgb_flow':
+      return {
+        color: 0x22d3ee,
+        emissive: 0xa855f7,
+        emissiveIntensity: 0.85,
+        metalness: 0.35,
+        roughness: 0.2,
+        animatedMode: 'rgb',
+      };
+    default:
+      return {
+        color: baseHex,
+        emissive: 0x000000,
+        emissiveIntensity: 0,
+        metalness: 0.15,
+        roughness: 0.35,
+        animatedMode: 'none',
+      };
+  }
+}
+
 export function buildWire3D(
   wire: CircuitWire,
   fromPos: { x: number; y: number },
   toPos: { x: number; y: number },
-  sim: SimulationResult
+  sim: SimulationResult,
+  options?: Build3DOptions & { wireStyle?: string }
 ): { tube: THREE.Group; pulseGroup: THREE.Group } {
+  const perfTier: PerfTier = options?.perfTier ?? 'high';
   const current = sim.branchCurrents.get(wire.id) ?? wire.current ?? 0;
   const isOverheating = wire.isOverheating || (sim.hasShortCircuit && Math.abs(current) > 1.5);
 
@@ -951,21 +1082,28 @@ export function buildWire3D(
   );
 
   const curve = new THREE.QuadraticBezierCurve3(pPinStart, pMid, pPinEnd);
-  const tubeGeo = new THREE.TubeGeometry(curve, 32, 0.085, 10, false);
+  const tubularSegs = perfTier === 'low' ? 16 : perfTier === 'mid' ? 22 : 28;
+  const radialSegs = perfTier === 'low' ? 6 : 8;
+  const tubeGeo = new THREE.TubeGeometry(curve, tubularSegs, 0.085, radialSegs, false);
 
-  // Wire color & material
-  const wireColor = isOverheating ? 0xff3b30 : parseInt(wire.color.replace('#', '0x'), 16) || 0x3b82f6;
+  // Wire color & material (themed by Sparks Store)
+  const baseWireColor = parseInt(wire.color.replace('#', '0x'), 16) || 0x3b82f6;
+  const styleProps = getWireStyleMaterialProps(options?.wireStyle, baseWireColor, isOverheating);
   const wireMat = new THREE.MeshStandardMaterial({
-    color: wireColor,
-    roughness: 0.35,
-    metalness: 0.15,
-    emissive: isOverheating ? 0xff2200 : 0x000000,
-    emissiveIntensity: isOverheating ? 0.9 : 0,
+    color: styleProps.color,
+    roughness: styleProps.roughness,
+    metalness: styleProps.metalness,
+    emissive: styleProps.emissive,
+    emissiveIntensity: styleProps.emissiveIntensity,
   });
 
   const cableMesh = new THREE.Mesh(tubeGeo, wireMat);
-  cableMesh.castShadow = true;
+  cableMesh.castShadow = perfTier === 'high';
   wireGroup.add(cableMesh);
+  wireGroup.userData.wireMat = wireMat;
+  wireGroup.userData.baseWireColor = baseWireColor;
+  wireGroup.userData.wireStyle = options?.wireStyle ?? 'wire_default';
+  wireGroup.userData.animatedWireMode = styleProps.animatedMode;
 
   // Molded 3D Jumper / Banana Plugs at both ends!
   const plugPinMat = new THREE.MeshStandardMaterial({
@@ -979,6 +1117,7 @@ export function buildWire3D(
     metalness: 0.3,
   });
 
+  const pinSegs = perfTier === 'low' ? 8 : 10;
   [
     { x: fromPos.x, z: fromPos.y },
     { x: toPos.x, z: toPos.y },
@@ -987,59 +1126,190 @@ export function buildWire3D(
     plug.position.set(pt.x, 0, pt.z);
 
     // Gold conductive pin entering socket
-    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.24, 10), plugPinMat);
+    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.24, pinSegs), plugPinMat);
     pin.position.y = 0.12;
     plug.add(pin);
 
     // Colored insulated grip barrel
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.32, 12), wireMat);
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.32, pinSegs), wireMat);
     grip.position.y = 0.34;
-    grip.castShadow = true;
+    grip.castShadow = perfTier === 'high';
     plug.add(grip);
 
     // Dark strain-relief collar
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.12, 12), plugBootMat);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.12, pinSegs), plugBootMat);
     collar.position.y = 0.52;
     plug.add(collar);
 
     wireGroup.add(plug);
   });
 
-  // Flowing glowing electrical charge pulses in 3D!
+  // Flowing glowing electrical charge pulses in 3D (pre-allocated & toggled in-place!)
   const pulseGroup = new THREE.Group();
   pulseGroup.name = `wire_pulse_${wire.id}`;
+  pulseGroup.userData.wireId = wire.id;
 
   const absCurrent = Math.abs(current);
-  if (absCurrent > 0.0001) {
-    const pulseColor = absCurrent > 1.5 ? 0xef4444 : absCurrent > 0.4 ? 0xfbbf24 : 0x38bdf8;
-    const pulseGeo = new THREE.SphereGeometry(0.11, 10, 10);
-    const pulseMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-    });
-    const haloGeo = new THREE.SphereGeometry(0.21, 10, 10);
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: pulseColor,
-      transparent: true,
-      opacity: 0.52,
-    });
+  const pulseColor = absCurrent > 1.5 ? 0xef4444 : absCurrent > 0.4 ? 0xfbbf24 : 0x38bdf8;
+  const pulseSegs = perfTier === 'low' ? 6 : 8;
+  const pulseGeo = new THREE.SphereGeometry(0.11, pulseSegs, pulseSegs);
+  const pulseMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+  });
+  const haloGeo = new THREE.SphereGeometry(0.21, pulseSegs, pulseSegs);
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: pulseColor,
+    transparent: true,
+    opacity: 0.52,
+    depthWrite: false,
+  });
 
-    // Multiple glowing electron pulses travelling along the wire curve
-    const pulseCount = Math.max(2, Math.min(6, Math.floor(dist / 2.2)));
-    for (let i = 0; i < pulseCount; i++) {
-      const pNode = new THREE.Group();
-      const coreMesh = new THREE.Mesh(pulseGeo, pulseMat);
-      const haloMesh = new THREE.Mesh(haloGeo, haloMat);
-      pNode.add(haloMesh, coreMesh);
-      pNode.userData = {
-        progress: i / pulseCount,
-        speed: Math.sign(current) * Math.max(0.35, Math.min(2.6, Math.log10(absCurrent * 1000 + 1) * 0.9)),
-        curve,
-      };
-      const pt = curve.getPoint(pNode.userData.progress);
-      pNode.position.copy(pt);
-      pulseGroup.add(pNode);
-    }
+  // Multiple glowing electron pulses travelling along the wire curve
+  const maxPulses = perfTier === 'low' ? 3 : 5;
+  const pulseCount = Math.max(2, Math.min(maxPulses, Math.floor(dist / 2.4)));
+  for (let i = 0; i < pulseCount; i++) {
+    const pNode = new THREE.Group();
+    const coreMesh = new THREE.Mesh(pulseGeo, pulseMat);
+    const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+    pNode.add(haloMesh, coreMesh);
+    pNode.userData = {
+      progress: i / pulseCount,
+      speed:
+        absCurrent > 0.0001
+          ? Math.sign(current) * Math.max(0.35, Math.min(2.6, Math.log10(absCurrent * 1000 + 1) * 0.9))
+          : 0,
+      curve,
+    };
+    const pt = curve.getPoint(pNode.userData.progress);
+    pNode.position.copy(pt);
+    pulseGroup.add(pNode);
   }
+  pulseGroup.userData.haloMat = haloMat;
+  pulseGroup.visible = absCurrent > 0.0001;
 
   return { tube: wireGroup, pulseGroup };
+}
+
+/**
+ * Fast, zero-allocation in-place visual update for an existing 3D component mesh
+ * when simulation results tick (LED glow, RGB mix, DC motor RPM, buzzer ring).
+ */
+export function updateComponent3DSimState(
+  group: THREE.Object3D,
+  comp: CircuitComponent,
+  sim: SimulationResult
+): void {
+  const isBlown = comp.properties.isBlown || sim.blownComponents.has(comp.id);
+  if (isBlown) return;
+
+  if (comp.type === 'led' && group.userData.ledRefs) {
+    const { mat, halo, haloMat, light, baseHex } = group.userData.ledRefs as {
+      mat: THREE.MeshPhysicalMaterial;
+      halo: THREE.Mesh;
+      haloMat: THREE.MeshBasicMaterial;
+      light: THREE.PointLight | null;
+      baseHex: number;
+    };
+    const current = sim.branchCurrents.get(comp.id) ?? 0;
+    const isLit = Math.abs(current) > 0.001;
+    const intensity = Math.min(2.5, Math.abs(current) * 80);
+
+    mat.emissive.setHex(isLit ? baseHex : 0x000000);
+    mat.emissiveIntensity = isLit ? 1.2 * intensity : 0;
+    mat.opacity = isLit ? 0.94 : 0.82;
+
+    halo.visible = isLit;
+    if (isLit) {
+      haloMat.opacity = Math.min(0.65, 0.25 + intensity * 0.2);
+    }
+    if (light) {
+      light.visible = isLit;
+      light.intensity = isLit ? 1.8 * intensity : 0;
+    }
+  } else if (comp.type === 'rgb_led' && group.userData.rgbLedRefs) {
+    const { domeMat, glow, glowMat } = group.userData.rgbLedRefs as {
+      domeMat: THREE.MeshStandardMaterial;
+      glow: THREE.Mesh;
+      glowMat: THREE.MeshBasicMaterial;
+    };
+    const iR = Math.max(0, sim.branchCurrents.get(`${comp.id}:r`) ?? 0);
+    const iG = Math.max(0, sim.branchCurrents.get(`${comp.id}:g`) ?? 0);
+    const iB = Math.max(0, sim.branchCurrents.get(`${comp.id}:b`) ?? 0);
+    const rNorm = Math.min(1, iR / 0.018);
+    const gNorm = Math.min(1, iG / 0.018);
+    const bNorm = Math.min(1, iB / 0.018);
+    const isLit = rNorm > 0.05 || gNorm > 0.05 || bNorm > 0.05;
+
+    if (isLit) {
+      domeMat.color.setRGB(rNorm, gNorm, bNorm);
+      domeMat.emissive.setRGB(rNorm, gNorm, bNorm);
+      domeMat.emissiveIntensity = 1.8;
+      domeMat.opacity = 0.95;
+      glow.visible = true;
+      glowMat.color.setRGB(rNorm, gNorm, bNorm);
+    } else {
+      domeMat.color.setHex(0xe2e8f0);
+      domeMat.emissive.setHex(0x000000);
+      domeMat.emissiveIntensity = 0;
+      domeMat.opacity = 0.65;
+      glow.visible = false;
+    }
+  } else if (comp.type === 'dc_motor' && group.userData.motorRefs) {
+    const { rotor, bladeMat } = group.userData.motorRefs as {
+      rotor: THREE.Group;
+      bladeMat: THREE.MeshStandardMaterial;
+    };
+    const motorI = sim.branchCurrents.get(comp.id) ?? 0;
+    rotor.userData.motorCurrent = motorI;
+    bladeMat.color.setHex(Math.abs(motorI) > 0.02 ? 0x38bdf8 : 0x94a3b8);
+  } else if (comp.type === 'buzzer' && group.userData.buzzerRing) {
+    (group.userData.buzzerRing as THREE.Mesh).visible = Boolean(sim.buzzerActive);
+  }
+}
+
+/**
+ * Fast, zero-allocation in-place visual update for an existing 3D wire & its pulse group.
+ */
+export function updateWire3DSimState(
+  wireGroup: THREE.Object3D,
+  pulseGroup: THREE.Object3D,
+  wire: CircuitWire,
+  sim: SimulationResult
+): void {
+  const current = sim.branchCurrents.get(wire.id) ?? wire.current ?? 0;
+  const absCurrent = Math.abs(current);
+  const isOverheating = wire.isOverheating || (sim.hasShortCircuit && absCurrent > 1.5);
+
+  const wireMat = wireGroup.userData.wireMat as THREE.MeshStandardMaterial | undefined;
+  const baseWireColor = wireGroup.userData.baseWireColor as number | undefined;
+  const wireStyle = wireGroup.userData.wireStyle as string | undefined;
+  if (wireMat && baseWireColor !== undefined) {
+    const styleProps = getWireStyleMaterialProps(wireStyle, baseWireColor, isOverheating);
+    if (styleProps.animatedMode === 'none') {
+      wireMat.color.setHex(styleProps.color);
+      wireMat.emissive.setHex(styleProps.emissive);
+      wireMat.emissiveIntensity = styleProps.emissiveIntensity;
+    } else if (isOverheating) {
+      wireMat.color.setHex(0xff3b30);
+      wireMat.emissive.setHex(0xff2200);
+      wireMat.emissiveIntensity = 0.9;
+    }
+    wireMat.metalness = styleProps.metalness;
+    wireMat.roughness = styleProps.roughness;
+    wireGroup.userData.animatedWireMode = styleProps.animatedMode;
+  }
+
+  const isActive = absCurrent > 0.0001;
+  pulseGroup.visible = isActive;
+  if (isActive) {
+    const pulseColor = absCurrent > 1.5 ? 0xef4444 : absCurrent > 0.4 ? 0xfbbf24 : 0x38bdf8;
+    const haloMat = pulseGroup.userData.haloMat as THREE.MeshBasicMaterial | undefined;
+    if (haloMat) {
+      haloMat.color.setHex(pulseColor);
+    }
+    const speed = Math.sign(current) * Math.max(0.35, Math.min(2.6, Math.log10(absCurrent * 1000 + 1) * 0.9));
+    for (let i = 0; i < pulseGroup.children.length; i++) {
+      pulseGroup.children[i].userData.speed = speed;
+    }
+  }
 }

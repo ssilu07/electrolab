@@ -482,13 +482,25 @@ export class MnaCircuitSolver {
           let in2High = false;
 
           if (comp.type === 'gate_not') {
-            const vIn = this.capacitorVoltages.get(`${comp.id}:in`) ?? 0;
-            in1High = vIn > 2.0;
+            if (typeof comp.properties.logicOverrideIn1 === 'boolean') {
+              in1High = comp.properties.logicOverrideIn1;
+            } else {
+              const vIn = this.capacitorVoltages.get(`${comp.id}:in`) ?? 0;
+              in1High = vIn > 2.0;
+            }
           } else {
-            const vIn1 = this.capacitorVoltages.get(`${comp.id}:in1`) ?? 0;
-            const vIn2 = this.capacitorVoltages.get(`${comp.id}:in2`) ?? 0;
-            in1High = vIn1 > 2.0;
-            in2High = vIn2 > 2.0;
+            if (typeof comp.properties.logicOverrideIn1 === 'boolean') {
+              in1High = comp.properties.logicOverrideIn1;
+            } else {
+              const vIn1 = this.capacitorVoltages.get(`${comp.id}:in1`) ?? 0;
+              in1High = vIn1 > 2.0;
+            }
+            if (typeof comp.properties.logicOverrideIn2 === 'boolean') {
+              in2High = comp.properties.logicOverrideIn2;
+            } else {
+              const vIn2 = this.capacitorVoltages.get(`${comp.id}:in2`) ?? 0;
+              in2High = vIn2 > 2.0;
+            }
           }
 
           let outHigh = false;
@@ -515,6 +527,9 @@ export class MnaCircuitSolver {
           const vVcc = this.capacitorVoltages.get(`${comp.id}:vcc`) ?? 9;
           const vTrig = this.capacitorVoltages.get(`${comp.id}:trig`) ?? 0;
           const vThres = this.capacitorVoltages.get(`${comp.id}:thres`) ?? 0;
+          const vRst = this.capacitorVoltages.get(`${comp.id}:rst`) ?? vVcc;
+          const rstPinId = `${comp.id}:rst`;
+          const rstIsWired = wires.some((w) => w.fromPinId === rstPinId || w.toPinId === rstPinId);
 
           let timerState = this.timerStates.get(comp.id);
           if (!timerState) {
@@ -525,7 +540,11 @@ export class MnaCircuitSolver {
           const thresLevel = (2 / 3) * Math.max(1, vVcc);
           const trigLevel = (1 / 3) * Math.max(1, vVcc);
 
-          if (vThres > thresLevel) {
+          if (comp.properties.timerManualReset || (rstIsWired && vRst < 0.7)) {
+            timerState.latch = false;
+          } else if (comp.properties.timerManualTrig) {
+            timerState.latch = true;
+          } else if (vThres > thresLevel) {
             timerState.latch = false;
           } else if (vTrig < trigLevel) {
             timerState.latch = true;
@@ -773,6 +792,7 @@ export class MnaCircuitSolver {
         this.capacitorVoltages.set(`${comp.id}:vcc`, pinVoltages.get(`${comp.id}:vcc`) ?? 0);
         this.capacitorVoltages.set(`${comp.id}:trig`, pinVoltages.get(`${comp.id}:trig`) ?? 0);
         this.capacitorVoltages.set(`${comp.id}:thres`, pinVoltages.get(`${comp.id}:thres`) ?? 0);
+        this.capacitorVoltages.set(`${comp.id}:rst`, pinVoltages.get(`${comp.id}:rst`) ?? 0);
       } else if (comp.type === 'transistor_npn') {
         const vb = pinVoltages.get(`${comp.id}:b`) ?? 0;
         const ve = pinVoltages.get(`${comp.id}:e`) ?? 0;

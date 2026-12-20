@@ -417,9 +417,28 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
                 <div>
                   <div className="text-xs font-bold text-white">Advanced Clue #{hintIndex + 1} Locked</div>
                   <p className="text-[10px] text-slate-300 mt-0.5">
-                    Watch a short sponsor video to reveal this circuit clue.
+                    {gameProgressService.getHintTokens() > 0
+                      ? `Use 1 Hint Token (${gameProgressService.getHintTokens()} available) or watch a short video.`
+                      : 'Watch a short sponsor video to reveal this circuit clue.'}
                   </p>
                 </div>
+                {gameProgressService.getHintTokens() > 0 && (
+                  <button
+                    onClick={() => {
+                      const ok = gameProgressService.consumeHintToken();
+                      if (ok) {
+                        soundFX.playConnect();
+                        NativeBridge.haptic('success');
+                        setUnlockedHints((prev) => new Set(prev).add(`${level.id}_${hintIndex}`));
+                        setHintAdMessage(null);
+                      }
+                    }}
+                    className="w-full py-2 rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-500 hover:from-violet-400 hover:to-fuchsia-400 text-white font-black text-xs shadow-md shadow-violet-500/25 active:scale-95 transition flex items-center justify-center gap-1.5"
+                  >
+                    <Lightbulb className="w-3.5 h-3.5 fill-amber-300 text-amber-300" />
+                    <span>Use 1 Hint Token ({gameProgressService.getHintTokens()} left)</span>
+                  </button>
+                )}
                 <button
                   onClick={() => handleWatchAdForHint(hintIndex)}
                   disabled={isUnlockingHint}

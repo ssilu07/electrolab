@@ -10,11 +10,28 @@ import {
   ComponentType,
 } from '../../types/circuit';
 import { getComponentPins } from '../../engine/ComponentRegistry';
-import { buildComponent3D, buildWire3D } from './models3d';
+import {
+  buildComponent3D,
+  buildWire3D,
+  updateComponent3DSimState,
+  updateWire3DSimState,
+} from './models3d';
 import { GLASS_THEMES } from '../../theme/glassTheme';
+import { gameProgressService, getBoardThemeConfig } from '../../services/gameProgressService';
 import { soundFX } from '../../audio/SoundFX';
 import { NativeBridge } from '../../utils/nativeBridge';
-import { isLowEndDevice } from '../../utils/devicePerf';
+import { getPerfTier } from '../../utils/devicePerf';
+
+function disposeMaterial(mat: THREE.Material | null | undefined): void {
+  if (!mat) return;
+  const stdMat = mat as THREE.MeshStandardMaterial;
+  if (stdMat.map && !stdMat.map.userData?.shared && typeof stdMat.map.dispose === 'function') {
+    stdMat.map.dispose();
+  }
+  if (typeof mat.dispose === 'function') {
+    mat.dispose();
+  }
+}
 
 function disposeObject3D(root: THREE.Object3D): void {
   root.traverse((obj) => {
@@ -24,9 +41,9 @@ function disposeObject3D(root: THREE.Object3D): void {
     }
     if (mesh.material) {
       if (Array.isArray(mesh.material)) {
-        mesh.material.forEach((m) => m && typeof m.dispose === 'function' && m.dispose());
-      } else if (typeof mesh.material.dispose === 'function') {
-        mesh.material.dispose();
+        mesh.material.forEach((m) => disposeMaterial(m));
+      } else {
+        disposeMaterial(mesh.material);
       }
     }
   });
@@ -58,6 +75,7 @@ interface Lab3DViewProps {
   onSpawnComponent: (type: ComponentType, atPos?: { x: number; y: number }) => void;
   glassTheme: GlassTheme;
   resetCameraTrigger?: number;
+  onRegisterSnapshot?: (fn: (() => string | null) | null) => void;
 }
 
 export const Lab3DView: React.FC<Lab3DViewProps> = ({
@@ -71,6 +89,7 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
   onSpawnComponent,
   glassTheme,
   resetCameraTrigger = 0,
+  onRegisterSnapshot,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -79,6 +98,27 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+
+  // Register on-demand WebGL snapshot capturer for multi-page PDF lab reports
+  useEffect(() => {
+    if (!onRegisterSnapshot) return;
+    const capture = (): string | null => {
+      const r = rendererRef.current;
+      const s = sceneRef.current;
+      const c = cameraRef.current;
+      if (!r || !s || !c) return null;
+      try {
+        r.render(s, c);
+        return r.domElement.toDataURL('image/png');
+      } catch {
+        return null;
+      }
+    };
+    onRegisterSnapshot(capture);
+    return () => {
+      onRegisterSnapshot(null);
+    };
+  }, [onRegisterSnapshot]);
   const controlsRef = useRef<OrbitControls | null>(null);
   const componentsGroupRef = useRef<THREE.Group | null>(null);
   const wiresGroupRef = useRef<THREE.Group | null>(null);
@@ -87,12 +127,33 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
   const fxGroupRef = useRef<THREE.Group | null>(null);
   const hintGroupRef = useRef<THREE.Group | null>(null);
   const wirePreviewGroupRef = useRef<THREE.Group | null>(null);
+  const tableGroupRef = useRef<THREE.Group | null>(null);
+  const esdMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const frameMatRef = useRef<THREE.MeshStandardMaterial | null>(null);
+  const gridHelperRef = useRef<THREE.GridHelper | null>(null);
+  const dotsMatRef = useRef<THREE.PointsMaterial | null>(null);
+  const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
+  const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const rimLightRef = useRef<THREE.DirectionalLight | null>(null);
   const isDraggingWireRef = useRef<boolean>(false);
   const dragStartScreenRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const wiringFromPinRef = useRef<string | null>(null);
   const traumaRef = useRef<number>(0);
   const prevBlownCountRef = useRef<number>(0);
   const prevShortRef = useRef<boolean>(false);
+  const simulationRef = useRef<SimulationResult>(simulation);
+  simulationRef.current = simulation;
+  const compMeshMapRef = useRef<Map<string, THREE.Group>>(new Map());
+  const wireMeshMapRef = useRef<Map<string, { wireGroup: THREE.Group; pulseGroup: THREE.Group }>>(new Map());
+  const motorRotorsRef = useRef<THREE.Group[]>([]);
+  const pinMapRef = useRef<Map<string, CircuitPin>>(new Map());
+  const previewRafRef = useRef<number>(0);
+  const pendingPreviewRef = useRef<{ fromPinId: string; x: number; y: number } | null>(null);
+  const perfTier = React.useMemo(() => getPerfTier(), []);
+  const blownKey = React.useMemo(
+    () => Array.from(simulation.blownComponents).sort().join(','),
+    [simulation.blownComponents]
+  );
 
   // Interaction State
   const [wiringFromPin, setWiringFromPin] = useState<string | null>(null);
@@ -104,6 +165,19 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
   const [cameraPreset, setCameraPreset] = useState<'perspective' | 'isometric' | 'top'>('perspective');
   const [cameraMenuOpen, setCameraMenuOpen] = useState<boolean>(false);
   const [showHint, setShowHint] = useState<boolean>(false);
+  const [equippedBoardStyle, setEquippedBoardStyle] = useState<string>(
+    () => gameProgressService.getState().equippedBoardStyle
+  );
+  const [equippedWireStyle, setEquippedWireStyle] = useState<string>(
+    () => gameProgressService.getState().equippedWireStyle
+  );
+
+  useEffect(() => {
+    return gameProgressService.subscribe((next) => {
+      setEquippedBoardStyle(next.equippedBoardStyle);
+      setEquippedWireStyle(next.equippedWireStyle);
+    });
+  }, []);
 
   const themeConfig = GLASS_THEMES[glassTheme] || GLASS_THEMES.cyber;
 
@@ -218,10 +292,11 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     const width = container.clientWidth;
     const height = container.clientHeight;
 
-    // Scene
+    // Scene (themed by Sparks Store board theme)
+    const initialBoardTheme = getBoardThemeConfig(gameProgressService.getState().equippedBoardStyle);
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x030712);
-    scene.fog = new THREE.FogExp2(0x030712, 0.012);
+    scene.background = new THREE.Color(initialBoardTheme.sceneBgHex);
+    scene.fog = new THREE.FogExp2(initialBoardTheme.fogHex, initialBoardTheme.fogDensity);
     sceneRef.current = scene;
 
     // Camera
@@ -229,16 +304,17 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     camera.position.set(0, 15, 18);
     cameraRef.current = camera;
 
-    // Renderer (adapt quality on budget Android GPUs to prevent Unresponsive GPU ANRs)
-    const lowEnd = isLowEndDevice();
+    // Renderer (adapt quality on budget & mid-range Android GPUs to prevent frame drops & ANRs)
+    const lowEnd = perfTier === 'low';
+    const isMid = perfTier === 'mid';
     const renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: !lowEnd,
+      antialias: perfTier === 'high',
       powerPreference: lowEnd ? 'low-power' : 'default',
       alpha: true,
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowEnd ? 1 : 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowEnd ? 1 : isMid ? 1.15 : 1.5));
     renderer.shadowMap.enabled = !lowEnd;
     if (!lowEnd) {
       renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -260,17 +336,23 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     // ------------------------------------------------------------------------
     // STUDIO LIGHTING SETUP (threejs-materials-lighting PBR rig)
     // ------------------------------------------------------------------------
-    const hemiLight = new THREE.HemisphereLight(0xcbeafe, 0x0f172a, 1.05);
+    const hemiLight = new THREE.HemisphereLight(
+      initialBoardTheme.hemiSkyHex,
+      initialBoardTheme.hemiGroundHex,
+      initialBoardTheme.hemiIntensity
+    );
     hemiLight.name = 'hemi_fill_light';
     scene.add(hemiLight);
+    hemiLightRef.current = hemiLight;
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.8);
+    const keyLight = new THREE.DirectionalLight(0xffffff, initialBoardTheme.keyLightIntensity);
     keyLight.name = 'studio_key_light';
     keyLight.position.set(10, 24, 14);
     keyLight.castShadow = !lowEnd;
     if (!lowEnd) {
-      keyLight.shadow.mapSize.width = 2048;
-      keyLight.shadow.mapSize.height = 2048;
+      const shadowRes = isMid ? 1024 : 2048;
+      keyLight.shadow.mapSize.width = shadowRes;
+      keyLight.shadow.mapSize.height = shadowRes;
       const cam = keyLight.shadow.camera;
       cam.near = 2;
       cam.far = 80;
@@ -282,11 +364,13 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       keyLight.shadow.normalBias = 0.02;
     }
     scene.add(keyLight);
+    keyLightRef.current = keyLight;
 
     // Cool rim light for crisp silhouette separation
-    const rimLight = new THREE.DirectionalLight(themeConfig.gridGlowColor, 1.8);
+    const rimLight = new THREE.DirectionalLight(initialBoardTheme.rimLightHex, 1.8);
     rimLight.name = 'cool_rim_light';
     rimLight.position.set(-20, 12, -18);
+    rimLightRef.current = rimLight;
     scene.add(rimLight);
 
     // Subtle warm accent for metallic copper/gold leads
@@ -303,14 +387,16 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     // ------------------------------------------------------------------------
     const tableGroup = new THREE.Group();
     tableGroup.name = 'workbench_table';
+    tableGroupRef.current = tableGroup;
 
     // 1. Sleek Dark Anti-Static ESD Lab Mat
     const esdMatGeo = new THREE.BoxGeometry(60, 0.36, 48);
     const esdMatMaterial = new THREE.MeshStandardMaterial({
-      color: 0x090f1c,
-      metalness: 0.08,
-      roughness: 0.68,
+      color: initialBoardTheme.matHex,
+      metalness: initialBoardTheme.matMetalness,
+      roughness: initialBoardTheme.matRoughness,
     });
+    esdMatRef.current = esdMatMaterial;
     const esdMatMesh = new THREE.Mesh(esdMatGeo, esdMatMaterial);
     esdMatMesh.position.set(0, -0.18, 0);
     esdMatMesh.receiveShadow = !lowEnd;
@@ -319,10 +405,11 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     // 2. Brushed Aluminum / Carbon Outer Frame
     const frameGeo = new THREE.BoxGeometry(61.8, 0.56, 49.8);
     const frameMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
+      color: initialBoardTheme.frameHex,
       metalness: 0.85,
       roughness: 0.28,
     });
+    frameMatRef.current = frameMat;
     const frame = new THREE.Mesh(frameGeo, frameMat);
     frame.position.set(0, -0.38, 0);
     tableGroup.add(frame);
@@ -357,14 +444,20 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     });
 
     // 4. Subtle ESD Grid Lines on Mat Surface
-    const gridHelper = new THREE.GridHelper(56, 56, themeConfig.gridGlowColor, 0x172338);
+    const gridHelper = new THREE.GridHelper(
+      56,
+      56,
+      initialBoardTheme.gridPrimaryHex,
+      initialBoardTheme.gridSecondaryHex
+    );
     gridHelper.position.set(0, 0.012, 0);
     gridHelper.name = 'esd_mat_grid';
     const gridMats = Array.isArray(gridHelper.material) ? gridHelper.material : [gridHelper.material];
     gridMats.forEach((m) => {
       m.transparent = true;
-      m.opacity = 0.28;
+      m.opacity = initialBoardTheme.gridOpacity;
     });
+    gridHelperRef.current = gridHelper;
     tableGroup.add(gridHelper);
 
     // 5. Breadboard hole dots
@@ -377,11 +470,12 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     }
     dotsGeo.setAttribute('position', new THREE.Float32BufferAttribute(dotCoords, 3));
     const dotsMat = new THREE.PointsMaterial({
-      color: themeConfig.gridGlowColor,
+      color: initialBoardTheme.dotsHex,
       size: 0.08,
       transparent: true,
-      opacity: 0.4,
+      opacity: initialBoardTheme.dotsOpacity,
     });
+    dotsMatRef.current = dotsMat;
     const dotsMesh = new THREE.Points(dotsGeo, dotsMat);
     tableGroup.add(dotsMesh);
 
@@ -445,7 +539,7 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     let reqId = 0;
     let isDisposed = false;
     let lastAnimTime = performance.now();
-    const minFrameIntervalMs = lowEnd ? 33 : 0; // ~30 FPS cap on budget GPUs
+    const minFrameIntervalMs = lowEnd ? 33 : isMid ? 20 : 0; // ~30 FPS low / ~50 FPS mid / uncapped high
 
     const animate = () => {
       if (isDisposed || document.hidden) {
@@ -491,33 +585,61 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
         camera.position.y += Math.cos(now * 0.053) * s * 0.6;
       }
 
-      // Spin DC Motor fan rotors proportionally to current
-      if (componentsGroupRef.current) {
-        componentsGroupRef.current.traverse((obj) => {
-          if (obj.userData?.isMotorRotor && typeof obj.userData.motorCurrent === 'number') {
-            obj.rotation.y += obj.userData.motorCurrent * delta * 14;
-          }
-        });
+      // Spin DC Motor fan rotors proportionally to current (cached array, no traverse!)
+      const rotors = motorRotorsRef.current;
+      for (let i = 0; i < rotors.length; i++) {
+        const rotor = rotors[i];
+        if (typeof rotor.userData.motorCurrent === 'number') {
+          rotor.rotation.y += rotor.userData.motorCurrent * delta * 14;
+        }
       }
 
-      // Flowing electron charge pulses along 3D wires
+      // Animate premium 3D wire skins (Plasma Pulse & Rainbow RGB Flow)
+      if (wiresGroupRef.current) {
+        const wChildren = wiresGroupRef.current.children;
+        const tSec = now * 0.001;
+        for (let i = 0; i < wChildren.length; i++) {
+          const wGroup = wChildren[i];
+          const mode = wGroup.userData?.animatedWireMode as 'none' | 'plasma' | 'rgb' | undefined;
+          const wMat = wGroup.userData?.wireMat as THREE.MeshStandardMaterial | undefined;
+          if (!wMat || !mode || mode === 'none') continue;
+          if (mode === 'plasma') {
+            const wave = 0.5 + 0.5 * Math.sin(tSec * 2.4 + i * 0.7);
+            wMat.color.setHSL(0.54 + wave * 0.28, 0.92, 0.56);
+            wMat.emissive.setHSL(0.76 - wave * 0.18, 0.95, 0.42);
+            wMat.emissiveIntensity = 0.55 + wave * 0.45;
+          } else if (mode === 'rgb') {
+            const hue = ((tSec * 0.32) + i * 0.16) % 1;
+            wMat.color.setHSL(hue, 0.95, 0.58);
+            wMat.emissive.setHSL(hue, 0.95, 0.42);
+            wMat.emissiveIntensity = 0.78;
+          }
+        }
+      }
+
+      // Flowing electron charge pulses along active 3D wires (skip hidden groups!)
       if (pulsesGroupRef.current) {
-        pulsesGroupRef.current.children.forEach((pulseGroup) => {
-          pulseGroup.children.forEach((pMesh: any) => {
-            if (pMesh.userData && pMesh.userData.curve) {
-              const speed = pMesh.userData.speed || 0.8;
-              let prog = pMesh.userData.progress + speed * delta * 0.45;
+        const groups = pulsesGroupRef.current.children;
+        for (let g = 0; g < groups.length; g++) {
+          const pulseGroup = groups[g];
+          if (!pulseGroup.visible) continue;
+          const nodes = pulseGroup.children;
+          for (let n = 0; n < nodes.length; n++) {
+            const pMesh = nodes[n];
+            const ud = pMesh.userData;
+            if (ud && ud.curve) {
+              const speed = ud.speed || 0.8;
+              let prog = ud.progress + speed * delta * 0.45;
               if (prog > 1) prog -= 1;
               if (prog < 0) prog += 1;
-              pMesh.userData.progress = prog;
+              ud.progress = prog;
 
-              const pt = pMesh.userData.curve.getPoint(prog);
-              pMesh.position.copy(pt);
+              ud.curve.getPoint(prog, pMesh.position);
               const pulseScale = 0.9 + 0.25 * Math.sin(now * 0.012 + prog * 6.28);
               pMesh.scale.setScalar(pulseScale);
             }
-          });
-        });
+          }
+        }
       }
 
       // Animate 3D Spark & Smoke Particles
@@ -575,16 +697,18 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     return () => {
       isDisposed = true;
       if (reqId) cancelAnimationFrame(reqId);
+      if (previewRafRef.current) cancelAnimationFrame(previewRafRef.current);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
       controls.dispose();
       disposeObject3D(scene);
       renderer.dispose();
     };
-  }, [glassTheme]);
+  }, [glassTheme, perfTier]);
 
   // --------------------------------------------------------------------------
-  // REBUILD 3D COMPONENTS & WIRES WHEN CIRCUIT CHANGES
+  // REBUILD 3D COMPONENTS & WIRES ONLY WHEN CIRCUIT STRUCTURE CHANGES
+  // (Live simulation ticks are handled in-place below with ZERO rebuilds!)
   // --------------------------------------------------------------------------
   useEffect(() => {
     const compsGroup = componentsGroupRef.current;
@@ -593,6 +717,8 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     const pinMarkersGroup = pinMarkersGroupRef.current;
 
     if (!compsGroup || !wiresGroup || !pulsesGroup || !pinMarkersGroup) return;
+
+    const sim = simulationRef.current;
 
     // 1. Clear and dispose existing meshes to prevent GPU VRAM leaks
     while (compsGroup.children.length > 0) {
@@ -616,22 +742,45 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       disposeObject3D(child);
     }
 
-    // 2. Build 3D Components
+    const nextCompMap = new Map<string, THREE.Group>();
+    const nextWireMap = new Map<string, { wireGroup: THREE.Group; pulseGroup: THREE.Group }>();
+    const nextRotors: THREE.Group[] = [];
+
+    // 2. Build 3D Components (cap LED PointLights to max 2 on high tier; 0 on low/mid)
+    let ledLightBudget = perfTier === 'high' ? 2 : 0;
+    const buildOptsBase = { perfTier, allowPointLight: false };
     for (const comp of components) {
       const isSelected = comp.id === selectedComponentId;
-      const mesh3D = buildComponent3D(comp, simulation, isSelected);
-      mesh3D.userData = { componentId: comp.id, type: comp.type };
+      let allowPointLight = false;
+      if (comp.type === 'led' && ledLightBudget > 0 && !sim.blownComponents.has(comp.id)) {
+        allowPointLight = true;
+        ledLightBudget--;
+      }
+      const mesh3D = buildComponent3D(
+        comp,
+        sim,
+        isSelected,
+        allowPointLight ? { perfTier, allowPointLight: true } : buildOptsBase
+      );
+      mesh3D.userData = { ...mesh3D.userData, componentId: comp.id, type: comp.type };
       compsGroup.add(mesh3D);
+      nextCompMap.set(comp.id, mesh3D);
+      if (mesh3D.userData.motorRefs?.rotor) {
+        nextRotors.push(mesh3D.userData.motorRefs.rotor as THREE.Group);
+      }
     }
+    compMeshMapRef.current = nextCompMap;
+    motorRotorsRef.current = nextRotors;
 
-    // 3. Build Pin Positions Map
+    // 3. Build Pin Positions Map (reuse one geometry for all pin discs!)
     const pinMap = new Map<string, CircuitPin>();
+    const pinSegs = perfTier === 'low' ? 10 : 14;
     for (const comp of components) {
       for (const p of getComponentPins(comp)) {
         pinMap.set(p.id, p);
 
         // Interactive 3D Pin Target Disc (generous touch/mouse grab radius)
-        const pinMarkerGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.12, 16);
+        const pinMarkerGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.12, pinSegs);
         const isWiringSource = wiringFromPin === p.id;
         const pinMarkerMat = new THREE.MeshBasicMaterial({
           color: isWiringSource ? 0xf59e0b : 0x06b6d4,
@@ -644,20 +793,156 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
         pinMarkersGroup.add(marker);
       }
     }
+    pinMapRef.current = pinMap;
 
-    // 4. Build 3D Wires & Flowing Pulses
+    // 4. Build 3D Wires & Pre-Allocated Pulses
     for (const wire of wires) {
       const fromPin = pinMap.get(wire.fromPinId);
       const toPin = pinMap.get(wire.toPinId);
       if (fromPin && toPin) {
-        const { tube, pulseGroup } = buildWire3D(wire, fromPin, toPin, simulation);
-        tube.userData = { wireId: wire.id };
+        const { tube, pulseGroup } = buildWire3D(wire, fromPin, toPin, sim, {
+          ...buildOptsBase,
+          wireStyle: equippedWireStyle,
+        });
+        tube.userData = { ...tube.userData, wireId: wire.id };
         wiresGroup.add(tube);
         pulsesGroup.add(pulseGroup);
+        nextWireMap.set(wire.id, { wireGroup: tube, pulseGroup });
+      }
+    }
+    wireMeshMapRef.current = nextWireMap;
+
+    // 5. Build 3D Hint Guide Line & Glowing Pin Rings when Hint is active
+    const hintGroup = hintGroupRef.current;
+    if (hintGroup) {
+      while (hintGroup.children.length > 0) {
+        const ch = hintGroup.children[0];
+        hintGroup.remove(ch);
+        disposeObject3D(ch);
+      }
+
+      if (showHint && currentHint.fromPinId && currentHint.toPinId) {
+        const fp = pinMap.get(currentHint.fromPinId);
+        const tp = pinMap.get(currentHint.toPinId);
+        if (fp && tp) {
+          const p1 = new THREE.Vector3(fp.x, 0.2, fp.y);
+          const p2 = new THREE.Vector3(tp.x, 0.2, tp.y);
+          const dist = p1.distanceTo(p2);
+          const mid = new THREE.Vector3((p1.x + p2.x) / 2, Math.min(4.2, 1.3 + dist * 0.28), (p1.z + p2.z) / 2);
+          const curve = new THREE.QuadraticBezierCurve3(p1, mid, p2);
+          const beamGeo = new THREE.TubeGeometry(curve, 24, 0.06, 6, false);
+          const beamMat = new THREE.MeshBasicMaterial({
+            color: 0xfbbf24,
+            transparent: true,
+            opacity: 0.75,
+          });
+          const beam = new THREE.Mesh(beamGeo, beamMat);
+          beam.userData = { isHintBeam: true };
+          hintGroup.add(beam);
+
+          [p1, p2].forEach((pt, idx) => {
+            const ringGeo = new THREE.RingGeometry(0.32, 0.5, 20);
+            ringGeo.rotateX(-Math.PI / 2);
+            const ringMat = new THREE.MeshBasicMaterial({
+              color: idx === 0 ? 0xfbbf24 : 0x34d399,
+              side: THREE.DoubleSide,
+              transparent: true,
+              opacity: 0.9,
+            });
+            const ring = new THREE.Mesh(ringGeo, ringMat);
+            ring.position.set(pt.x, 0.14, pt.z);
+            ring.userData = { isHintRing: true };
+            hintGroup.add(ring);
+          });
+        }
+      }
+    }
+  }, [components, wires, selectedComponentId, wiringFromPin, showHint, currentHint.fromPinId, currentHint.toPinId, blownKey, perfTier, equippedWireStyle]);
+
+  // --------------------------------------------------------------------------
+  // LIVE 3D WORKBENCH & PCB THEME SYNC (Sparks Store board themes)
+  // --------------------------------------------------------------------------
+  useEffect(() => {
+    const bt = getBoardThemeConfig(equippedBoardStyle);
+    const scene = sceneRef.current;
+    if (scene) {
+      scene.background = new THREE.Color(bt.sceneBgHex);
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.setHex(bt.fogHex);
+        scene.fog.density = bt.fogDensity;
+      } else {
+        scene.fog = new THREE.FogExp2(bt.fogHex, bt.fogDensity);
+      }
+    }
+    if (esdMatRef.current) {
+      esdMatRef.current.color.setHex(bt.matHex);
+      esdMatRef.current.metalness = bt.matMetalness;
+      esdMatRef.current.roughness = bt.matRoughness;
+      esdMatRef.current.needsUpdate = true;
+    }
+    if (frameMatRef.current) {
+      frameMatRef.current.color.setHex(bt.frameHex);
+      frameMatRef.current.needsUpdate = true;
+    }
+    if (dotsMatRef.current) {
+      dotsMatRef.current.color.setHex(bt.dotsHex);
+      dotsMatRef.current.opacity = bt.dotsOpacity;
+      dotsMatRef.current.needsUpdate = true;
+    }
+    if (hemiLightRef.current) {
+      hemiLightRef.current.color.setHex(bt.hemiSkyHex);
+      hemiLightRef.current.groundColor.setHex(bt.hemiGroundHex);
+      hemiLightRef.current.intensity = bt.hemiIntensity;
+    }
+    if (keyLightRef.current) {
+      keyLightRef.current.intensity = bt.keyLightIntensity;
+    }
+    if (rimLightRef.current) {
+      rimLightRef.current.color.setHex(bt.rimLightHex);
+    }
+    if (tableGroupRef.current) {
+      if (gridHelperRef.current) {
+        tableGroupRef.current.remove(gridHelperRef.current);
+        disposeObject3D(gridHelperRef.current);
+      }
+      const nextGrid = new THREE.GridHelper(56, 56, bt.gridPrimaryHex, bt.gridSecondaryHex);
+      nextGrid.position.set(0, 0.012, 0);
+      nextGrid.name = 'esd_mat_grid';
+      const mats = Array.isArray(nextGrid.material) ? nextGrid.material : [nextGrid.material];
+      mats.forEach((m) => {
+        m.transparent = true;
+        m.opacity = bt.gridOpacity;
+      });
+      gridHelperRef.current = nextGrid;
+      tableGroupRef.current.add(nextGrid);
+    }
+  }, [equippedBoardStyle]);
+
+  // --------------------------------------------------------------------------
+  // FAST IN-PLACE 3D SIMULATION SYNC (zero geometry rebuild, zero GC spikes!)
+  // --------------------------------------------------------------------------
+  useEffect(() => {
+    const compMap = compMeshMapRef.current;
+    const wireMap = wireMeshMapRef.current;
+    const pinMap = pinMapRef.current;
+
+    for (let i = 0; i < components.length; i++) {
+      const comp = components[i];
+      const mesh3D = compMap.get(comp.id);
+      if (mesh3D) {
+        updateComponent3DSimState(mesh3D, comp, simulation);
       }
     }
 
-    // 5. Trigger 3D Spark & Smoke Bursts on New Blown Components or Short Circuits
+    for (let i = 0; i < wires.length; i++) {
+      const wire = wires[i];
+      const entry = wireMap.get(wire.id);
+      if (entry) {
+        updateWire3DSimState(entry.wireGroup, entry.pulseGroup, wire, simulation);
+      }
+    }
+
+    // Trigger 3D Spark & Smoke Bursts on New Blown Components or Short Circuits
     const fxGroup = fxGroupRef.current;
     const blownNow = simulation.blownComponents.size;
     const isNewExplosion = blownNow > prevBlownCountRef.current;
@@ -670,12 +955,19 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
         traumaRef.current = Math.min(1, traumaRef.current + (isNewExplosion ? 0.85 : 0.45));
       }
 
+      // Cap total live FX particles so smoke never builds up endlessly on mobile GPUs
+      const maxParticles = perfTier === 'low' ? 24 : perfTier === 'mid' ? 40 : 72;
+      if (fxGroup.children.length >= maxParticles && !isNewExplosion && !isNewShort) {
+        return;
+      }
+
       const spawnBurst = (cx: number, cz: number, count: number, includeSmoke: boolean) => {
         for (let i = 0; i < count; i++) {
+          if (fxGroup.children.length >= maxParticles) break;
           const isSpark = !includeSmoke || i % 3 !== 0;
           const geo = isSpark
             ? new THREE.SphereGeometry(0.09, 6, 6)
-            : new THREE.SphereGeometry(0.24, 8, 8);
+            : new THREE.SphereGeometry(0.24, 6, 6);
           const mat = new THREE.MeshBasicMaterial({
             color: isSpark ? (i % 2 === 0 ? 0xfef08a : 0xf97316) : 0x64748b,
             transparent: true,
@@ -700,64 +992,18 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
 
       for (const comp of components) {
         if (simulation.blownComponents.has(comp.id)) {
-          spawnBurst(comp.x, comp.y, isNewExplosion ? 18 : 2, true);
+          spawnBurst(comp.x, comp.y, isNewExplosion ? 14 : 1, true);
         }
       }
       if (simulation.hasShortCircuit) {
         const hotWire = wires.find((w) => w.isOverheating || Math.abs(w.current) > 1.5);
         if (hotWire) {
           const fp = pinMap.get(hotWire.fromPinId);
-          if (fp) spawnBurst(fp.x, fp.y, isNewShort ? 12 : 2, true);
+          if (fp) spawnBurst(fp.x, fp.y, isNewShort ? 10 : 1, true);
         }
       }
     }
-
-    // 6. Build 3D Hint Guide Line & Glowing Pin Rings when Hint is active
-    const hintGroup = hintGroupRef.current;
-    if (hintGroup) {
-      while (hintGroup.children.length > 0) {
-        const ch = hintGroup.children[0];
-        hintGroup.remove(ch);
-        disposeObject3D(ch);
-      }
-
-      if (showHint && currentHint.fromPinId && currentHint.toPinId) {
-        const fp = pinMap.get(currentHint.fromPinId);
-        const tp = pinMap.get(currentHint.toPinId);
-        if (fp && tp) {
-          const p1 = new THREE.Vector3(fp.x, 0.2, fp.y);
-          const p2 = new THREE.Vector3(tp.x, 0.2, tp.y);
-          const dist = p1.distanceTo(p2);
-          const mid = new THREE.Vector3((p1.x + p2.x) / 2, Math.min(4.2, 1.3 + dist * 0.28), (p1.z + p2.z) / 2);
-          const curve = new THREE.QuadraticBezierCurve3(p1, mid, p2);
-          const beamGeo = new THREE.TubeGeometry(curve, 28, 0.06, 8, false);
-          const beamMat = new THREE.MeshBasicMaterial({
-            color: 0xfbbf24,
-            transparent: true,
-            opacity: 0.75,
-          });
-          const beam = new THREE.Mesh(beamGeo, beamMat);
-          beam.userData = { isHintBeam: true };
-          hintGroup.add(beam);
-
-          [p1, p2].forEach((pt, idx) => {
-            const ringGeo = new THREE.RingGeometry(0.32, 0.5, 24);
-            ringGeo.rotateX(-Math.PI / 2);
-            const ringMat = new THREE.MeshBasicMaterial({
-              color: idx === 0 ? 0xfbbf24 : 0x34d399,
-              side: THREE.DoubleSide,
-              transparent: true,
-              opacity: 0.9,
-            });
-            const ring = new THREE.Mesh(ringGeo, ringMat);
-            ring.position.set(pt.x, 0.14, pt.z);
-            ring.userData = { isHintRing: true };
-            hintGroup.add(ring);
-          });
-        }
-      }
-    }
-  }, [components, wires, simulation, selectedComponentId, wiringFromPin, showHint, currentHint.fromPinId, currentHint.toPinId]);
+  }, [simulation, components, wires, perfTier]);
 
   // --------------------------------------------------------------------------
   // CAMERA PRESETS (Perspective, Isometric, Top-Down)
@@ -832,7 +1078,9 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
         }
       }
 
-      // 2. Magnetic snap within 0.95 units on the ESD mat plane
+      // 2. Magnetic snap on the ESD mat plane (tight radius for initial click so compact
+      // components like switches/pushbuttons aren't swallowed by nearby pin hitboxes)
+      const snapRadius = excludePinId ? 0.95 : 0.48;
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.15);
       const hitPt = new THREE.Vector3();
       if (raycaster.ray.intersectPlane(plane, hitPt)) {
@@ -841,7 +1089,7 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
           for (const p of getComponentPins(comp)) {
             if (p.id === excludePinId) continue;
             const d = Math.hypot(p.x - hitPt.x, p.y - hitPt.z);
-            if (d <= 0.95 && (!best || d < best.dist)) {
+            if (d <= snapRadius && (!best || d < best.dist)) {
               best = { pinId: p.id, pos: new THREE.Vector3(p.x, 0.15, p.y), dist: d };
             }
           }
@@ -1033,8 +1281,17 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (wiringFromPinRef.current) {
-      updateWirePreview(wiringFromPinRef.current, e.clientX, e.clientY);
+    const fromId = wiringFromPinRef.current;
+    if (!fromId) return;
+    pendingPreviewRef.current = { fromPinId: fromId, x: e.clientX, y: e.clientY };
+    if (!previewRafRef.current) {
+      previewRafRef.current = requestAnimationFrame(() => {
+        previewRafRef.current = 0;
+        const p = pendingPreviewRef.current;
+        if (p && wiringFromPinRef.current === p.fromPinId) {
+          updateWirePreview(p.fromPinId, p.x, p.y);
+        }
+      });
     }
   };
 
@@ -1118,10 +1375,12 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
         className="w-full h-full block cursor-grab active:cursor-grabbing outline-none touch-none"
       />
 
-      {/* Sleek Floating 3D Hint + Camera Controls (Top Right) */}
+      {/* Sleek Floating 3D Hint + Camera Controls (Top Right, above z-20 Quick-Action Pill) */}
       <div
         style={{ top: 'calc(max(6px, env(safe-area-inset-top, 0px)) + 52px)' }}
-        className="absolute right-3 sm:right-4 z-20 flex flex-col items-end gap-1.5 font-sans"
+        className={`absolute right-3 sm:right-4 flex flex-col items-end gap-1.5 font-sans ${
+          cameraMenuOpen || showHint ? 'z-40' : 'z-20'
+        }`}
       >
         <div className="flex items-center gap-1.5">
           {/* Tactile 3D HINT Button */}

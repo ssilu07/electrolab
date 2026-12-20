@@ -13,12 +13,14 @@ import com.android.billingclient.api.BillingClient.ProductType;
 import com.android.billingclient.api.BillingClientStateListener;
 import com.android.billingclient.api.BillingFlowParams;
 import com.android.billingclient.api.BillingResult;
+import com.android.billingclient.api.ConsumeParams;
 import com.android.billingclient.api.PendingPurchasesParams;
 import com.android.billingclient.api.ProductDetails;
 import com.android.billingclient.api.Purchase;
 import com.android.billingclient.api.PurchasesUpdatedListener;
 import com.android.billingclient.api.QueryProductDetailsParams;
 import com.android.billingclient.api.QueryPurchasesParams;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -171,12 +173,13 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener {
                     String inappOrderId = "";
                     String inappPurchaseToken = "";
                     String inappProduct = "";
+                    JSArray ownedAddons = new JSArray();
 
                     if (inappResult.getResponseCode() == BillingResponseCode.OK && inappPurchases != null) {
                         for (Purchase purchase : inappPurchases) {
                             if (purchase.getPurchaseState() == Purchase.PurchaseState.PURCHASED) {
                                 for (String prodId : purchase.getProducts()) {
-                                    if (prodId.equals(PRODUCT_PRO_LIFETIME) || prodId.contains("lifetime") || prodId.contains("pro")) {
+                                    if (isProProductId(prodId)) {
                                         hasActiveInapp = true;
                                         inappOrderId = purchase.getOrderId() != null ? purchase.getOrderId() : "";
                                         inappPurchaseToken = purchase.getPurchaseToken();
@@ -185,11 +188,14 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener {
                                         if (!purchase.isAcknowledged()) {
                                             acknowledgePurchase(purchase.getPurchaseToken());
                                         }
-                                        break;
+                                    } else {
+                                        ownedAddons.put(prodId);
+                                        if (!purchase.isAcknowledged() && !isConsumableProductId(prodId)) {
+                                            acknowledgePurchase(purchase.getPurchaseToken());
+                                        }
                                     }
                                 }
                             }
-                            if (hasActiveInapp) break;
                         }
                     }
 
@@ -199,6 +205,7 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener {
                     ret.put("orderId", inappOrderId);
                     ret.put("purchaseToken", inappPurchaseToken);
                     ret.put("productId", inappProduct);
+                    ret.put("ownedAddons", ownedAddons);
                     call.resolve(ret);
                 });
             });
@@ -361,9 +368,33 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener {
         }
     }
 
+    private boolean isProProductId(String prodId) {
+        return prodId != null && (
+                prodId.equals(PRODUCT_PRO_MONTHLY)
+                        || prodId.equals(PRODUCT_PRO_LIFETIME)
+                        || prodId.contains("lifetime")
+                        || prodId.contains("pro")
+        );
+    }
+
+    private boolean isConsumableProductId(String prodId) {
+        return prodId != null && prodId.startsWith("electrolab_sparks_");
+    }
+
     private void handlePurchase(Purchase purchase) {
         if (purchase.getPurchaseState() == Purchase.PurchaseState.PURCHASED) {
-            if (!purchase.isAcknowledged()) {
+            String firstProdId = !purchase.getProducts().isEmpty() ? purchase.getProducts().get(0) : "";
+            boolean isConsumable = isConsumableProductId(firstProdId);
+
+            if (isConsumable) {
+                ConsumeParams consumeParams = ConsumeParams.newBuilder()
+                        .setPurchaseToken(purchase.getPurchaseToken())
+                        .build();
+                billingClient.consumeAsync(consumeParams, (billingResult, token) -> {
+                    boolean success = billingResult.getResponseCode() == BillingResponseCode.OK;
+                    notifyPurchaseComplete(success, purchase, firstProdId);
+                });
+            } else if (!purchase.isAcknowledged()) {
                 AcknowledgePurchaseParams acknowledgePurchaseParams =
                         AcknowledgePurchaseParams.newBuilder()
                                 .setPurchaseToken(purchase.getPurchaseToken())
@@ -371,30 +402,34 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener {
 
                 billingClient.acknowledgePurchase(acknowledgePurchaseParams, billingResult -> {
                     boolean success = billingResult.getResponseCode() == BillingResponseCode.OK;
-                    notifyPurchaseComplete(success, purchase);
+                    notifyPurchaseComplete(success, purchase, firstProdId);
                 });
             } else {
-                notifyPurchaseComplete(true, purchase);
+                notifyPurchaseComplete(true, purchase, firstProdId);
             }
         }
     }
 
-    private void notifyPurchaseComplete(boolean success, Purchase purchase) {
+    private void notifyPurchaseComplete(boolean success, Purchase purchase, String productId) {
+        boolean grantsPro = isProProductId(productId);
         if (pendingPurchaseCall != null) {
             JSObject ret = new JSObject();
             ret.put("success", success);
-            ret.put("isPro", true);
+            ret.put("isPro", grantsPro);
+            ret.put("productId", productId);
             ret.put("orderId", purchase.getOrderId());
             ret.put("purchaseToken", purchase.getPurchaseToken());
             pendingPurchaseCall.resolve(ret);
             pendingPurchaseCall = null;
         }
 
-        // Also emit event to web view
-        JSObject event = new JSObject();
-        event.put("isPro", true);
-        event.put("orderId", purchase.getOrderId());
-        notifyListeners("proStatusChanged", event);
+        // Only emit proStatusChanged when a real Pro product is purchased
+        if (grantsPro && success) {
+            JSObject event = new JSObject();
+            event.put("isPro", true);
+            event.put("orderId", purchase.getOrderId());
+            notifyListeners("proStatusChanged", event);
+        }
     }
 
     private void acknowledgePurchase(String purchaseToken) {

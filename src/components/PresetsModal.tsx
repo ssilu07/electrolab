@@ -1,9 +1,11 @@
 import React, { useState, useRef } from 'react';
-import { PRESET_CIRCUITS, CircuitPreset } from '../data/presets';
+import { PRESET_CIRCUITS, CircuitPreset, canAccessPreset } from '../data/presets';
 import { CircuitComponent, CircuitWire } from '../types/circuit';
 import { circuitStorageService, SavedCircuitSlot } from '../services/circuitStorageService';
 import { soundFX } from '../audio/SoundFX';
 import { adService } from '../services/adService';
+import { billingService } from '../services/billingService';
+import { gameProgressService } from '../services/gameProgressService';
 import {
   X,
   BookOpen,
@@ -23,10 +25,12 @@ import {
 } from 'lucide-react';
 
 interface PresetsModalProps {
-  onSelectPreset: (components: CircuitComponent[], wires: CircuitWire[]) => void;
+  onSelectPreset: (components: CircuitComponent[], wires: CircuitWire[], presetTitle?: string) => void;
   onClose: () => void;
   isPro?: boolean;
-  onOpenProModal?: () => void;
+  hasLogicPack?: boolean;
+  hasSensorsPack?: boolean;
+  onOpenProModal?: (reason?: string) => void;
   currentComponents?: CircuitComponent[];
   currentWires?: CircuitWire[];
   initialTab?: 'presets' | 'my_circuits';
@@ -36,11 +40,15 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
   onSelectPreset,
   onClose,
   isPro = false,
+  hasLogicPack,
+  hasSensorsPack,
   onOpenProModal,
   currentComponents = [],
   currentWires = [],
   initialTab = 'presets',
 }) => {
+  const logicPackUnlocked = hasLogicPack ?? billingService.hasLogicPack();
+  const sensorsPackUnlocked = hasSensorsPack ?? billingService.hasSensorsPack();
   const [activeTab, setActiveTab] = useState<'presets' | 'my_circuits'>(initialTab);
   const [unlockingId, setUnlockingId] = useState<string | null>(null);
   const [rewardError, setRewardError] = useState<string | null>(null);
@@ -57,14 +65,31 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
     setSavedSlots(circuitStorageService.listCircuits());
   };
 
+  const isPresetLocked = (preset: CircuitPreset): boolean => {
+    if (!preset.isPro) return false;
+    if (billingService.isLogicPreset(preset)) return !logicPackUnlocked;
+    if (billingService.isSensorsPreset(preset)) return !sensorsPackUnlocked;
+    return !canAccessPreset(preset);
+  };
+
+  const getPresetLockReason = (preset: CircuitPreset): string => {
+    if (billingService.isLogicPreset(preset)) {
+      return `Unlock "${preset.name}" with EITHER ElectroLab Pro OR the one-time Logic Gates & ICs Pack.`;
+    }
+    if (billingService.isSensorsPreset(preset)) {
+      return `Unlock "${preset.name}" with EITHER ElectroLab Pro OR the one-time Power & Sensors Pack.`;
+    }
+    return `Unlock "${preset.name}" with ElectroLab Pro.`;
+  };
+
   const handleLoad = (preset: CircuitPreset) => {
-    if (preset.isPro && !isPro) {
+    if (isPresetLocked(preset)) {
       soundFX.playClick();
-      onOpenProModal?.();
+      onOpenProModal?.(getPresetLockReason(preset));
       return;
     }
     soundFX.playConnect();
-    onSelectPreset(preset.components, preset.wires);
+    onSelectPreset(preset.components, preset.wires, preset.name);
     adService.triggerNaturalBreakInterstitial('load_preset').catch(() => {});
     onClose();
   };
@@ -78,7 +103,7 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
       const earned = await adService.showRewardVideo();
       if (earned) {
         soundFX.playConnect();
-        onSelectPreset(preset.components, preset.wires);
+        onSelectPreset(preset.components, preset.wires, preset.name);
         onClose();
       } else {
         const reason = adService.getLastRewardFailureReason();
@@ -101,6 +126,15 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
       setSlotStatusMsg({ type: 'error', text: 'Place at least one component before saving.' });
       return;
     }
+    const maxSlots = gameProgressService.getMaxSaveSlots();
+    if (savedSlots.length >= maxSlots) {
+      soundFX.playClick(0.75);
+      setSlotStatusMsg({
+        type: 'error',
+        text: `Save limit reached (${savedSlots.length}/${maxSlots}). Unlock "+5 Save Slots" in the Sparks Store!`,
+      });
+      return;
+    }
     const saved = circuitStorageService.saveCircuit(newCircuitName, currentComponents, currentWires);
     setNewCircuitName('');
     refreshSlots();
@@ -110,7 +144,7 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
 
   const handleLoadSlot = (slot: SavedCircuitSlot) => {
     soundFX.playConnect();
-    onSelectPreset(slot.components, slot.wires);
+    onSelectPreset(slot.components, slot.wires, slot.name);
     onClose();
   };
 
@@ -220,44 +254,94 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
             }`}
           >
             <FolderHeart className="w-3.5 h-3.5" />
-            <span>My Circuits ({savedSlots.length})</span>
+            <span>My Circuits ({savedSlots.length}/{gameProgressService.getMaxSaveSlots()})</span>
           </button>
         </div>
 
         {activeTab === 'presets' ? (
           <>
-            <p className="text-xs text-slate-400">
-              Explore interactive, pre-wired benchmark circuits demonstrating analog voltage dividers, 555 timer oscillators, and digital logic gates in full 3D!
-            </p>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-xs text-slate-400 flex-1 min-w-[200px]">
+                Explore interactive, pre-wired benchmark circuits demonstrating analog voltage dividers, 555 timer oscillators, and digital logic gates in full 3D!
+              </p>
+              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                {logicPackUnlocked && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-mono font-black px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/50 shadow-sm">
+                    <Check className="w-3 h-3 text-emerald-400" />
+                    <span>LOGIC PACK</span>
+                  </span>
+                )}
+                {sensorsPackUnlocked && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-mono font-black px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 shadow-sm">
+                    <Check className="w-3 h-3 text-cyan-400" />
+                    <span>SENSORS PACK</span>
+                  </span>
+                )}
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[58vh] overflow-y-auto pr-1">
               {PRESET_CIRCUITS.map((preset) => {
-                const isLocked = preset.isPro && !isPro;
+                const isLogicPackPreset = billingService.isLogicPreset(preset);
+                const isSensorsPackPreset = billingService.isSensorsPreset(preset);
+                const isPackPreset = isLogicPackPreset || isSensorsPackPreset;
+                const isLocked = isPresetLocked(preset);
+                const isPackUnlocked =
+                  Boolean(preset.isPro) &&
+                  ((isLogicPackPreset && logicPackUnlocked) ||
+                    (isSensorsPackPreset && sensorsPackUnlocked));
                 return (
                   <div
                     key={preset.id}
                     className={`glass-panel rounded-2xl p-4 flex flex-col justify-between gap-3 transition-all duration-200 group ${
                       isLocked
                         ? 'border-amber-500/30 hover:border-amber-400/70 bg-gradient-to-b from-slate-900/80 to-amber-950/20'
+                        : isPackUnlocked
+                        ? 'border-emerald-500/30 hover:border-emerald-400/70'
                         : 'hover:glass-panel-glow'
                     }`}
                   >
                     <div className="flex flex-col gap-1.5">
                       <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-950/80 text-cyan-400 border border-cyan-800/60">
                             {preset.category}
                           </span>
-                          {isLocked && (
-                            <span className="text-[9px] font-mono px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold flex items-center gap-1">
-                              <Crown className="w-2.5 h-2.5 text-amber-400" />
-                              <span>PRO</span>
+                          {isLocked ? (
+                            <span
+                              className={`text-[9px] font-mono px-2 py-0.5 rounded-full border font-bold flex items-center gap-1 ${
+                                isPackPreset
+                                  ? 'bg-cyan-500/15 text-cyan-200 border-cyan-400/40'
+                                  : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                              }`}
+                            >
+                              <Crown
+                                className={`w-2.5 h-2.5 ${
+                                  isPackPreset ? 'text-cyan-300' : 'text-amber-400'
+                                }`}
+                              />
+                              <span>
+                                {isSensorsPackPreset
+                                  ? 'PRO / SENSORS PACK'
+                                  : isLogicPackPreset
+                                  ? 'PRO / LOGIC PACK'
+                                  : 'PRO'}
+                              </span>
                             </span>
-                          )}
+                          ) : isPackUnlocked ? (
+                            <span className="text-[9px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/50 font-black flex items-center gap-1">
+                              <Check className="w-2.5 h-2.5 text-emerald-400" />
+                              <span>UNLOCKED</span>
+                            </span>
+                          ) : null}
                         </div>
                         <Sparkles
                           className={`w-3.5 h-3.5 transition ${
-                            isLocked ? 'text-amber-400/80' : 'text-slate-600 group-hover:text-cyan-400'
+                            isLocked
+                              ? 'text-amber-400/80'
+                              : isPackUnlocked
+                              ? 'text-emerald-400/80'
+                              : 'text-slate-600 group-hover:text-cyan-400'
                           }`}
                         />
                       </div>
@@ -269,6 +353,11 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
                         {preset.name}
                       </h4>
                       <p className="text-xs text-slate-400 leading-relaxed">{preset.description}</p>
+                      {preset.formula && (
+                        <div className="mt-0.5 px-2 py-1 rounded-lg bg-slate-950/80 border border-cyan-500/25 text-[10px] font-mono text-cyan-300">
+                          {preset.formula}
+                        </div>
+                      )}
                     </div>
 
                     {isLocked ? (
@@ -287,11 +376,19 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
                         </button>
                         <button
                           onClick={() => handleLoad(preset)}
-                          className="py-2 px-2.5 rounded-xl bg-gradient-to-r from-amber-500/20 to-yellow-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 font-black text-xs flex items-center justify-center gap-1 active:scale-95 transition"
-                          title="Unlock all presets permanently with Pro"
+                          className={`py-2 px-2.5 rounded-xl border font-black text-xs flex items-center justify-center gap-1 active:scale-95 transition ${
+                            isLogicPackPreset
+                              ? 'bg-gradient-to-r from-cyan-500/20 to-amber-500/20 text-cyan-200 border-cyan-400/50 hover:bg-cyan-500/30'
+                              : 'bg-gradient-to-r from-amber-500/20 to-yellow-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30'
+                          }`}
+                          title={
+                            isLogicPackPreset
+                              ? 'Unlock with ElectroLab Pro or Logic Gates & ICs Pack'
+                              : 'Unlock all presets permanently with Pro'
+                          }
                         >
-                          <Crown className="w-3.5 h-3.5 text-amber-400" />
-                          <span>PRO</span>
+                          <Crown className={`w-3.5 h-3.5 ${isLogicPackPreset ? 'text-cyan-300' : 'text-amber-400'}`} />
+                          <span>{isLogicPackPreset ? 'Unlock' : 'PRO'}</span>
                         </button>
                       </div>
                     ) : (

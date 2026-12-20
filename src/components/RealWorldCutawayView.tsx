@@ -36,6 +36,8 @@ interface RealWorldCutawayViewProps {
   compact?: boolean;
   components?: CircuitComponent[];
   onUpdateComponentProperty?: (compId: string, updates: Partial<CircuitComponent['properties']>) => void;
+  externalLaserLatched?: boolean;
+  onLaserLatchedChange?: (latched: boolean) => void;
 }
 
 export const RealWorldCutawayView: React.FC<RealWorldCutawayViewProps> = ({
@@ -45,6 +47,8 @@ export const RealWorldCutawayView: React.FC<RealWorldCutawayViewProps> = ({
   compact = false,
   components = [],
   onUpdateComponentProperty,
+  externalLaserLatched,
+  onLaserLatchedChange,
 }) => {
   const { lang, t } = useI18n();
   const loc = getLocalizedExperiment(experiment, lang);
@@ -216,15 +220,22 @@ export const RealWorldCutawayView: React.FC<RealWorldCutawayViewProps> = ({
   // --------------------------------------------------------------------------
   // 5. Laser Tripwire Burglar Alarm States
   // --------------------------------------------------------------------------
-  const [isLaserLatched, setIsLaserLatched] = useState(false);
+  const [localLaserLatched, setLocalLaserLatched] = useState(false);
   const [isIntruderWalking, setIsIntruderWalking] = useState(false);
+  const isLaserLatched =
+    externalLaserLatched !== undefined ? externalLaserLatched : localLaserLatched;
+
+  const setLaserLatchedState = (next: boolean) => {
+    setLocalLaserLatched(next);
+    onLaserLatchedChange?.(next);
+  };
 
   const handleCutLaser = () => {
     soundFX.playClick(1.8);
     soundFX.playExplosion();
     NativeBridge.haptic('heavy');
     setIsIntruderWalking(true);
-    setIsLaserLatched(true);
+    setLaserLatchedState(true);
     if (onUpdateComponentProperty) {
       onUpdateComponentProperty('btn1', { closed: true });
       setTimeout(() => {
@@ -239,7 +250,7 @@ export const RealWorldCutawayView: React.FC<RealWorldCutawayViewProps> = ({
   const handleResetLaser = () => {
     soundFX.playClick(0.9);
     NativeBridge.haptic('light');
-    setIsLaserLatched(false);
+    setLaserLatchedState(false);
     if (onUpdateComponentProperty) {
       onUpdateComponentProperty('btn1', { closed: false });
     }

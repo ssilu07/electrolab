@@ -12,9 +12,269 @@ export interface ShopItem {
   cost: number;
   previewColor: string;
   accentColor: string;
+  secondaryColor?: string;
+  consumable?: boolean;
+  badge?: string;
+}
+
+export interface BoardThemeVisuals {
+  id: string;
+  // 2D Canvas colors
+  canvasBg: string;
+  glowInner: string;
+  glowMid: string;
+  padRing: string;
+  socketHole: string;
+  railPos: string;
+  railNeg: string;
+  // 3D Lab colors
+  sceneBgHex: number;
+  fogHex: number;
+  fogDensity: number;
+  matHex: number;
+  matMetalness: number;
+  matRoughness: number;
+  frameHex: number;
+  gridPrimaryHex: number;
+  gridSecondaryHex: number;
+  gridOpacity: number;
+  dotsHex: number;
+  dotsOpacity: number;
+  rimLightHex: number;
+  hemiSkyHex: number;
+  hemiGroundHex: number;
+  hemiIntensity: number;
+  keyLightIntensity: number;
+}
+
+export const BOARD_THEME_CONFIGS: Record<string, BoardThemeVisuals> = {
+  board_default: {
+    id: 'board_default',
+    canvasBg: '#060a14',
+    glowInner: 'rgba(14, 165, 233, 0.09)',
+    glowMid: 'rgba(30, 58, 138, 0.04)',
+    padRing: 'rgba(51, 65, 85, 0.45)',
+    socketHole: '#02050c',
+    railPos: 'rgba(239, 68, 68, 0.14)',
+    railNeg: 'rgba(56, 189, 248, 0.14)',
+    sceneBgHex: 0x030712,
+    fogHex: 0x030712,
+    fogDensity: 0.012,
+    matHex: 0x090f1c,
+    matMetalness: 0.08,
+    matRoughness: 0.68,
+    frameHex: 0x1e293b,
+    gridPrimaryHex: 0x06b6d4,
+    gridSecondaryHex: 0x172338,
+    gridOpacity: 0.28,
+    dotsHex: 0x38bdf8,
+    dotsOpacity: 0.4,
+    rimLightHex: 0x06b6d4,
+    hemiSkyHex: 0xcbeafe,
+    hemiGroundHex: 0x0f172a,
+    hemiIntensity: 1.05,
+    keyLightIntensity: 2.8,
+  },
+  board_blueprint: {
+    id: 'board_blueprint',
+    canvasBg: '#071b36',
+    glowInner: 'rgba(56, 189, 248, 0.16)',
+    glowMid: 'rgba(14, 116, 144, 0.07)',
+    padRing: 'rgba(56, 189, 248, 0.42)',
+    socketHole: '#041226',
+    railPos: 'rgba(248, 113, 113, 0.22)',
+    railNeg: 'rgba(125, 211, 252, 0.24)',
+    sceneBgHex: 0x06162d,
+    fogHex: 0x06162d,
+    fogDensity: 0.011,
+    matHex: 0x0a274f,
+    matMetalness: 0.06,
+    matRoughness: 0.72,
+    frameHex: 0x1e40af,
+    gridPrimaryHex: 0x7dd3fc,
+    gridSecondaryHex: 0x1d4e89,
+    gridOpacity: 0.42,
+    dotsHex: 0xbae6fd,
+    dotsOpacity: 0.48,
+    rimLightHex: 0x38bdf8,
+    hemiSkyHex: 0xe0f2fe,
+    hemiGroundHex: 0x0c2444,
+    hemiIntensity: 1.2,
+    keyLightIntensity: 2.6,
+  },
+  board_gold_pcb: {
+    id: 'board_gold_pcb',
+    canvasBg: '#061712',
+    glowInner: 'rgba(251, 191, 36, 0.12)',
+    glowMid: 'rgba(6, 78, 59, 0.08)',
+    padRing: 'rgba(217, 119, 6, 0.5)',
+    socketHole: '#020b08',
+    railPos: 'rgba(251, 191, 36, 0.22)',
+    railNeg: 'rgba(52, 211, 153, 0.18)',
+    sceneBgHex: 0x03110c,
+    fogHex: 0x03110c,
+    fogDensity: 0.012,
+    matHex: 0x061d16,
+    matMetalness: 0.18,
+    matRoughness: 0.52,
+    frameHex: 0xb45309,
+    gridPrimaryHex: 0xfbbf24,
+    gridSecondaryHex: 0x0f3b2c,
+    gridOpacity: 0.36,
+    dotsHex: 0xfcd34d,
+    dotsOpacity: 0.52,
+    rimLightHex: 0xfbbf24,
+    hemiSkyHex: 0xfef3c7,
+    hemiGroundHex: 0x052016,
+    hemiIntensity: 1.05,
+    keyLightIntensity: 2.9,
+  },
+  board_neon_matrix: {
+    id: 'board_neon_matrix',
+    canvasBg: '#03120b',
+    glowInner: 'rgba(34, 197, 94, 0.15)',
+    glowMid: 'rgba(21, 128, 61, 0.06)',
+    padRing: 'rgba(34, 197, 94, 0.45)',
+    socketHole: '#010a05',
+    railPos: 'rgba(74, 222, 128, 0.22)',
+    railNeg: 'rgba(16, 185, 129, 0.22)',
+    sceneBgHex: 0x020c07,
+    fogHex: 0x020c07,
+    fogDensity: 0.013,
+    matHex: 0x04170d,
+    matMetalness: 0.14,
+    matRoughness: 0.58,
+    frameHex: 0x14532d,
+    gridPrimaryHex: 0x22c55e,
+    gridSecondaryHex: 0x0c381f,
+    gridOpacity: 0.42,
+    dotsHex: 0x4ade80,
+    dotsOpacity: 0.55,
+    rimLightHex: 0x22c55e,
+    hemiSkyHex: 0xdcfce7,
+    hemiGroundHex: 0x041a0d,
+    hemiIntensity: 1.0,
+    keyLightIntensity: 2.5,
+  },
+  board_carbon_pro: {
+    id: 'board_carbon_pro',
+    canvasBg: '#0b0e13',
+    glowInner: 'rgba(34, 211, 238, 0.13)',
+    glowMid: 'rgba(15, 23, 42, 0.12)',
+    padRing: 'rgba(100, 116, 139, 0.55)',
+    socketHole: '#05070a',
+    railPos: 'rgba(34, 211, 238, 0.24)',
+    railNeg: 'rgba(148, 163, 184, 0.22)',
+    sceneBgHex: 0x070a0f,
+    fogHex: 0x070a0f,
+    fogDensity: 0.011,
+    matHex: 0x141820,
+    matMetalness: 0.34,
+    matRoughness: 0.44,
+    frameHex: 0x0e7490,
+    gridPrimaryHex: 0x22d3ee,
+    gridSecondaryHex: 0x242b36,
+    gridOpacity: 0.38,
+    dotsHex: 0x67e8f9,
+    dotsOpacity: 0.48,
+    rimLightHex: 0x22d3ee,
+    hemiSkyHex: 0xcffafe,
+    hemiGroundHex: 0x090d12,
+    hemiIntensity: 1.12,
+    keyLightIntensity: 3.1,
+  },
+  board_retro_green: {
+    id: 'board_retro_green',
+    canvasBg: '#0b3d24',
+    glowInner: 'rgba(134, 239, 172, 0.15)',
+    glowMid: 'rgba(20, 83, 45, 0.16)',
+    padRing: 'rgba(226, 232, 240, 0.62)',
+    socketHole: '#062415',
+    railPos: 'rgba(254, 240, 138, 0.3)',
+    railNeg: 'rgba(187, 247, 208, 0.28)',
+    sceneBgHex: 0x072617,
+    fogHex: 0x072617,
+    fogDensity: 0.01,
+    matHex: 0x0f5132,
+    matMetalness: 0.16,
+    matRoughness: 0.38,
+    frameHex: 0xd97706,
+    gridPrimaryHex: 0xdcfce7,
+    gridSecondaryHex: 0x1a6e44,
+    gridOpacity: 0.35,
+    dotsHex: 0xfef3c7,
+    dotsOpacity: 0.56,
+    rimLightHex: 0x4ade80,
+    hemiSkyHex: 0xecfdf5,
+    hemiGroundHex: 0x0b3620,
+    hemiIntensity: 1.25,
+    keyLightIntensity: 2.9,
+  },
+  board_solar_amber: {
+    id: 'board_solar_amber',
+    canvasBg: '#1c1206',
+    glowInner: 'rgba(245, 158, 11, 0.17)',
+    glowMid: 'rgba(120, 53, 15, 0.12)',
+    padRing: 'rgba(251, 191, 36, 0.52)',
+    socketHole: '#0f0903',
+    railPos: 'rgba(251, 146, 60, 0.28)',
+    railNeg: 'rgba(253, 224, 71, 0.22)',
+    sceneBgHex: 0x140c04,
+    fogHex: 0x140c04,
+    fogDensity: 0.011,
+    matHex: 0x2a1a08,
+    matMetalness: 0.18,
+    matRoughness: 0.54,
+    frameHex: 0xd97706,
+    gridPrimaryHex: 0xf59e0b,
+    gridSecondaryHex: 0x4a2f10,
+    gridOpacity: 0.42,
+    dotsHex: 0xfcd34d,
+    dotsOpacity: 0.52,
+    rimLightHex: 0xf59e0b,
+    hemiSkyHex: 0xfef3c7,
+    hemiGroundHex: 0x211306,
+    hemiIntensity: 1.18,
+    keyLightIntensity: 3.0,
+  },
+  board_diamond_white: {
+    id: 'board_diamond_white',
+    canvasBg: '#eef2f6',
+    glowInner: 'rgba(14, 165, 233, 0.09)',
+    glowMid: 'rgba(203, 213, 225, 0.35)',
+    padRing: 'rgba(100, 116, 139, 0.55)',
+    socketHole: '#cbd5e1',
+    railPos: 'rgba(239, 68, 68, 0.32)',
+    railNeg: 'rgba(2, 132, 199, 0.32)',
+    sceneBgHex: 0xe2e8f0,
+    fogHex: 0xe2e8f0,
+    fogDensity: 0.008,
+    matHex: 0xf8fafc,
+    matMetalness: 0.04,
+    matRoughness: 0.56,
+    frameHex: 0x94a3b8,
+    gridPrimaryHex: 0x0284c7,
+    gridSecondaryHex: 0xcbd5e1,
+    gridOpacity: 0.45,
+    dotsHex: 0x475569,
+    dotsOpacity: 0.45,
+    rimLightHex: 0x38bdf8,
+    hemiSkyHex: 0xffffff,
+    hemiGroundHex: 0xcbd5e1,
+    hemiIntensity: 1.55,
+    keyLightIntensity: 2.35,
+  },
+};
+
+export function getBoardThemeConfig(boardId?: string): BoardThemeVisuals {
+  if (boardId && BOARD_THEME_CONFIGS[boardId]) {
+    return BOARD_THEME_CONFIGS[boardId];
+  }
+  return BOARD_THEME_CONFIGS.board_default;
 }
 
 export const SHOP_ITEMS: ShopItem[] = [
+  // ---- Wire Styles ----
   {
     id: 'wire_default',
     name: 'Classic Silicone',
@@ -52,6 +312,41 @@ export const SHOP_ITEMS: ShopItem[] = [
     accentColor: '#d97706',
   },
   {
+    id: 'wire_plasma_pulse',
+    name: 'Plasma Pulse',
+    description: 'Animated cyan-to-violet plasma gradient surges along every live lead.',
+    category: 'wire',
+    cost: 220,
+    previewColor: '#06b6d4',
+    accentColor: '#a855f7',
+    secondaryColor: '#f472b6',
+    badge: 'ANIMATED',
+  },
+  {
+    id: 'wire_braided_copper',
+    name: 'Braided Copper Studio',
+    description: 'Warm metallic rose-copper braided studio test leads with sheen.',
+    category: 'wire',
+    cost: 240,
+    previewColor: '#b45309',
+    accentColor: '#fb923c',
+    secondaryColor: '#fda4af',
+    badge: 'STUDIO',
+  },
+  {
+    id: 'wire_rgb_flow',
+    name: 'Rainbow RGB Flow',
+    description: 'Full-spectrum animated RGB current wave across 2D and 3D wires.',
+    category: 'wire',
+    cost: 400,
+    previewColor: '#22d3ee',
+    accentColor: '#a855f7',
+    secondaryColor: '#f59e0b',
+    badge: 'LEGENDARY',
+  },
+
+  // ---- 3D Workbench & PCB Themes ----
+  {
     id: 'board_default',
     name: 'Midnight Obsidian',
     description: 'Default studio dark perfboard with subtle blue glow.',
@@ -88,6 +383,52 @@ export const SHOP_ITEMS: ShopItem[] = [
     accentColor: '#22c55e',
   },
   {
+    id: 'board_carbon_pro',
+    name: 'Carbon Stealth Lab',
+    description: 'Matte woven carbon workbench with crisp cyan edge accents.',
+    category: 'board',
+    cost: 180,
+    previewColor: '#11161f',
+    accentColor: '#22d3ee',
+    secondaryColor: '#334155',
+    badge: '3D MAT',
+  },
+  {
+    id: 'board_retro_green',
+    name: 'Classic Solder-Mask PCB',
+    description: 'Authentic bright emerald solder-mask green PCB with cream silkscreen.',
+    category: 'board',
+    cost: 200,
+    previewColor: '#0f5132',
+    accentColor: '#86efac',
+    secondaryColor: '#fef08a',
+    badge: 'CLASSIC',
+  },
+  {
+    id: 'board_solar_amber',
+    name: 'Industrial Amber Bench',
+    description: 'Warm factory-amber ESD lab mat with bronze rails and gold grid.',
+    category: 'board',
+    cost: 260,
+    previewColor: '#2a1a08',
+    accentColor: '#f59e0b',
+    secondaryColor: '#fb923c',
+    badge: 'PRO LAB',
+  },
+  {
+    id: 'board_diamond_white',
+    name: 'Clean Studio White',
+    description: 'Bright daylight studio lab built for crisp screenshots & reports.',
+    category: 'board',
+    cost: 300,
+    previewColor: '#f8fafc',
+    accentColor: '#0284c7',
+    secondaryColor: '#cbd5e1',
+    badge: 'REPORTS',
+  },
+
+  // ---- Lab Utility Perks ----
+  {
     id: 'perk_hint_pack',
     name: 'Master Engineer Hints',
     description: 'Permanently unlocks all step-by-step hints across all 15 puzzle levels.',
@@ -95,8 +436,48 @@ export const SHOP_ITEMS: ShopItem[] = [
     cost: 50,
     previewColor: '#f59e0b',
     accentColor: '#fbbf24',
+    badge: 'PERMANENT',
+  },
+  {
+    id: 'perk_overload_shield',
+    name: 'Overload Shield (24h)',
+    description: 'Protects LEDs, resistors & chips from blowing due to overcurrent for 24 hours.',
+    category: 'perk',
+    cost: 120,
+    previewColor: '#0284c7',
+    accentColor: '#38bdf8',
+    secondaryColor: '#22d3ee',
+    consumable: true,
+    badge: '24H BOOST',
+  },
+  {
+    id: 'perk_hint_bundle_10',
+    name: '10 Hint Tokens',
+    description: 'Adds 10 guided clue tokens to unlock advanced puzzle hints anytime.',
+    category: 'perk',
+    cost: 150,
+    previewColor: '#7c3aed',
+    accentColor: '#c084fc',
+    secondaryColor: '#fbbf24',
+    consumable: true,
+    badge: 'BUNDLE',
+  },
+  {
+    id: 'perk_extra_slots',
+    name: '+5 Save Slots',
+    description: 'Permanently expands your local My Circuits save limit by +5 slots.',
+    category: 'perk',
+    cost: 200,
+    previewColor: '#065f46',
+    accentColor: '#34d399',
+    secondaryColor: '#06b6d4',
+    consumable: true,
+    badge: 'STACKABLE',
   },
 ];
+
+export const BASE_SAVE_SLOTS = 10;
+export const OVERLOAD_SHIELD_DURATION_MS = 24 * 60 * 60 * 1000;
 
 export interface GameProgressState {
   xp: number;
@@ -107,6 +488,9 @@ export interface GameProgressState {
   unlockedShopItems: string[];
   equippedWireStyle: string;
   equippedBoardStyle: string;
+  overloadShieldUntil: number;
+  extraSaveSlots: number;
+  hintTokens: number;
 }
 
 const STORAGE_KEY = 'electrolab_game_progress_v1';
@@ -121,6 +505,9 @@ const DEFAULT_PROGRESS: GameProgressState = {
   unlockedShopItems: ['wire_default', 'board_default'],
   equippedWireStyle: 'wire_default',
   equippedBoardStyle: 'board_default',
+  overloadShieldUntil: 0,
+  extraSaveSlots: 0,
+  hintTokens: 0,
 };
 
 export function getLevelFromXp(xp: number): {
@@ -175,6 +562,18 @@ class GameProgressService {
           typeof parsed.equippedBoardStyle === 'string' && unlocked.includes(parsed.equippedBoardStyle)
             ? parsed.equippedBoardStyle
             : 'board_default',
+        overloadShieldUntil:
+          typeof parsed.overloadShieldUntil === 'number' && Number.isFinite(parsed.overloadShieldUntil)
+            ? parsed.overloadShieldUntil
+            : 0,
+        extraSaveSlots:
+          typeof parsed.extraSaveSlots === 'number' && Number.isFinite(parsed.extraSaveSlots) && parsed.extraSaveSlots >= 0
+            ? Math.floor(parsed.extraSaveSlots)
+            : 0,
+        hintTokens:
+          typeof parsed.hintTokens === 'number' && Number.isFinite(parsed.hintTokens) && parsed.hintTokens >= 0
+            ? Math.floor(parsed.hintTokens)
+            : 0,
       };
     } catch {
       return { ...DEFAULT_PROGRESS, unlockedShopItems: [...DEFAULT_PROGRESS.unlockedShopItems] };
@@ -220,9 +619,74 @@ class GameProgressService {
     return this.isItemUnlocked('perk_hint_pack');
   }
 
+  public isOverloadShieldActive(): boolean {
+    return this.state.overloadShieldUntil > Date.now();
+  }
+
+  public getOverloadShieldRemainingMs(): number {
+    return Math.max(0, this.state.overloadShieldUntil - Date.now());
+  }
+
+  public getMaxSaveSlots(): number {
+    return BASE_SAVE_SLOTS + (this.state.extraSaveSlots || 0);
+  }
+
+  public getHintTokens(): number {
+    return this.state.hintTokens || 0;
+  }
+
+  public consumeHintToken(): boolean {
+    if (this.state.hintTokens <= 0) return false;
+    this.state = {
+      ...this.state,
+      hintTokens: this.state.hintTokens - 1,
+    };
+    this.save();
+    return true;
+  }
+
   public purchaseShopItem(itemId: string): { ok: boolean; reason?: string } {
     const item = SHOP_ITEMS.find((i) => i.id === itemId);
     if (!item) return { ok: false, reason: 'Item not found.' };
+
+    // Handle repeatable consumable perks
+    if (item.consumable) {
+      if (this.state.sparks < item.cost) {
+        return { ok: false, reason: `Need ${item.cost - this.state.sparks} more Sparks.` };
+      }
+
+      if (item.id === 'perk_overload_shield') {
+        const baseTime = Math.max(Date.now(), this.state.overloadShieldUntil || 0);
+        this.state = {
+          ...this.state,
+          sparks: this.state.sparks - item.cost,
+          overloadShieldUntil: baseTime + OVERLOAD_SHIELD_DURATION_MS,
+        };
+        this.save();
+        return { ok: true };
+      }
+
+      if (item.id === 'perk_extra_slots') {
+        this.state = {
+          ...this.state,
+          sparks: this.state.sparks - item.cost,
+          extraSaveSlots: (this.state.extraSaveSlots || 0) + 5,
+        };
+        this.save();
+        return { ok: true };
+      }
+
+      if (item.id === 'perk_hint_bundle_10') {
+        this.state = {
+          ...this.state,
+          sparks: this.state.sparks - item.cost,
+          hintTokens: (this.state.hintTokens || 0) + 10,
+        };
+        this.save();
+        return { ok: true };
+      }
+    }
+
     if (this.isItemUnlocked(itemId)) {
       this.equipShopItem(itemId);
       return { ok: true };

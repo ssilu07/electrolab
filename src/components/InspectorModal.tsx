@@ -2,6 +2,8 @@ import React from 'react';
 import { CircuitComponent, SimulationResult } from '../types/circuit';
 import { COMPONENT_REGISTRY } from '../engine/ComponentRegistry';
 import { ComponentIcon3D } from './icons3d/ComponentIcon3D';
+import { IcPinoutDiagram } from './IcPinoutDiagram';
+import { isLogicOrTimerType } from '../data/icPinouts';
 import { soundFX } from '../audio/SoundFX';
 import {
   RotateCw,
@@ -42,7 +44,7 @@ export const InspectorModal: React.FC<InspectorModalProps> = ({
   const power = simulation.componentPower.get(component.id) ?? 0;
 
   return (
-    <div className="fixed top-20 right-4 z-40 w-72 glass-modal rounded-3xl shadow-2xl p-4 flex flex-col gap-3 font-sans text-slate-200 animate-in fade-in slide-in-from-right-4">
+    <div className="fixed top-20 right-4 z-40 w-72 max-h-[calc(100vh-140px)] overflow-y-auto glass-modal rounded-3xl shadow-2xl p-4 flex flex-col gap-3 font-sans text-slate-200 animate-in fade-in slide-in-from-right-4 scrollbar-thin scrollbar-thumb-cyan-500/20">
       {/* Header with 3D Component Icon */}
       <div className="flex items-center justify-between pb-2 border-b border-white/10">
         <div className="flex items-center gap-2.5">
@@ -398,6 +400,11 @@ export const InspectorModal: React.FC<InspectorModalProps> = ({
               {component.properties.relayEnergized ? 'ENERGIZED (COM -> NO)' : 'IDLE (COM -> NC)'}
             </span>
           </div>
+        )}
+
+        {/* Interactive DIP Pinout Diagram for Logic ICs & NE555 */}
+        {isLogicOrTimerType(component.type) && (
+          <IcPinoutDiagram component={component} simulation={simulation} />
         )}
       </div>
 

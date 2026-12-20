@@ -80,6 +80,10 @@ export interface ComponentProperties {
   blownReason?: string;
   internalFrequency?: number; // 555 timer or buzzer
   logicOutputHigh?: boolean; // Logic gate state
+  logicOverrideIn1?: boolean | null; // Optional interactive Truth Table test override for Input A (or NOT input)
+  logicOverrideIn2?: boolean | null; // Optional interactive Truth Table test override for Input B
+  timerManualReset?: boolean; // Optional interactive Reset pulse for NE555 drawer
+  timerManualTrig?: boolean; // Optional interactive Trigger LOW pulse for NE555 drawer
 }
 
 export interface CircuitComponent {

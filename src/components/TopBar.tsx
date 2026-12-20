@@ -4,7 +4,6 @@ import { GLASS_THEMES } from '../theme/glassTheme';
 import { soundFX } from '../audio/SoundFX';
 import { NativeBridge } from '../utils/nativeBridge';
 import { adService } from '../services/adService';
-import { billingService } from '../services/billingService';
 import { notificationService } from '../services/notificationService';
 import { useI18n } from '../services/i18nService';
 import { gameProgressService, getLevelFromXp, GameProgressState } from '../services/gameProgressService';
@@ -35,6 +34,8 @@ import {
   Zap,
   Trophy,
   Vibrate,
+  FileText,
+  Lock,
 } from 'lucide-react';
 
 export type MainNavScreen = 'circuit' | 'instruments' | '3d' | 'challenges' | 'real_lab' | 'presets';
@@ -66,7 +67,9 @@ export interface TopBarProps {
   multimeterOpen?: boolean;
   onToggleMultimeter?: () => void;
   isPro?: boolean;
-  onOpenProModal?: () => void;
+  hasPdfPack?: boolean;
+  onOpenProModal?: (highlightReason?: string) => void;
+  onOpenLabReport?: () => void;
   onRateApp?: () => void;
   onCheckUpdates?: () => void;
   onReplayTutorial?: () => void;
@@ -96,7 +99,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   multimeterOpen: _multimeterOpen = false,
   onToggleMultimeter: _onToggleMultimeter,
   isPro = false,
+  hasPdfPack = false,
   onOpenProModal,
+  onOpenLabReport,
   onRateApp,
   onCheckUpdates,
   onReplayTutorial,
@@ -314,6 +319,36 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           )}
 
+          {/* Quick PDF Lab Report & BOM Export */}
+          {onOpenLabReport && (
+            <button
+              onClick={() => {
+                soundFX.playClick();
+                NativeBridge.haptic('light');
+                if (hasPdfPack) {
+                  onOpenLabReport();
+                } else {
+                  onOpenProModal?.('Unlock Complete Add-On Pack for PDF Lab Report & BOM Export');
+                }
+              }}
+              className={`game-btn p-1.5 sm:px-2 sm:py-1.5 rounded-2xl text-xs font-bold hidden sm:flex items-center gap-1 shrink-0 relative ${
+                hasPdfPack ? 'game-btn-slate text-emerald-300' : 'game-btn-slate text-amber-300'
+              }`}
+              title={
+                hasPdfPack
+                  ? 'Export Multi-Page PDF Lab Report & BOM'
+                  : 'Unlock Complete Add-On Pack for PDF Lab Report & BOM Export'
+              }
+              aria-label="Export PDF Lab Report"
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden lg:inline text-[11px] font-display">PDF</span>
+              {!hasPdfPack && (
+                <Lock className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+              )}
+            </button>
+          )}
+
           {/* Quick Share / Export */}
           <button
             onClick={() => {
@@ -337,11 +372,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             className={`game-btn px-2 sm:px-2.5 py-1.5 rounded-2xl flex items-center gap-1 text-[11px] sm:text-xs font-display font-bold shrink-0 ${
               isPro ? 'game-btn-slate text-amber-300 border-amber-500/40' : 'game-btn-amber'
             }`}
-            title={isPro ? 'ElectroLab Pro Active' : billingService.isIndia ? 'Upgrade to ElectroLab Pro (70% OFF)' : 'Upgrade to ElectroLab Pro'}
+            title={isPro ? 'ElectroLab Pro Active' : 'Upgrade to ElectroLab Pro'}
           >
             <Crown className={`w-3.5 h-3.5 shrink-0 ${isPro ? 'text-amber-400' : 'fill-slate-950 text-slate-950'}`} />
-            <span className="sm:hidden">PRO</span>
-            <span className="hidden sm:inline">{isPro ? 'PRO' : billingService.isIndia ? 'PRO ₹99' : 'PRO'}</span>
+            <span>PRO</span>
           </button>
 
           {/* Settings / Menu Button */}
@@ -598,6 +632,42 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <span>{t.snapshot}</span>
               </button>
             </div>
+
+            {/* Quick PDF Lab Report & BOM Export (Always visible in menu on mobile & desktop) */}
+            {onOpenLabReport && (
+              <button
+                onClick={() => {
+                  soundFX.playClick();
+                  NativeBridge.haptic('light');
+                  setSettingsOpen(false);
+                  if (hasPdfPack) {
+                    onOpenLabReport();
+                  } else {
+                    onOpenProModal?.('Unlock Complete Add-On Pack for PDF Lab Report & BOM Export');
+                  }
+                }}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold border transition active:scale-95 ${
+                  hasPdfPack
+                    ? 'bg-emerald-950/40 hover:bg-emerald-900/50 border-emerald-500/40 text-emerald-300'
+                    : 'bg-amber-950/35 hover:bg-amber-900/45 border-amber-500/40 text-amber-300'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 shrink-0" />
+                  <span>Export PDF Lab Report &amp; BOM</span>
+                </div>
+                {hasPdfPack ? (
+                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/40">
+                    A4 PDF
+                  </span>
+                ) : (
+                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/40 inline-flex items-center gap-0.5">
+                    <Lock className="w-2.5 h-2.5" />
+                    LOCKED
+                  </span>
+                )}
+              </button>
+            )}
 
             {/* Google Play Store Direct Connect Actions */}
             <div className="pt-2 border-t border-white/10 flex flex-col gap-1.5">

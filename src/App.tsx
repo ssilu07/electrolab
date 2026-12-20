@@ -27,6 +27,7 @@ import { RealEnvironmentWidget } from './components/RealEnvironmentWidget';
 import { ComponentDrawer } from './components/ComponentDrawer';
 import { DockedLabHUD } from './components/DockedLabHUD';
 import { InspectorModal } from './components/InspectorModal';
+import { LogicTruthTableDrawer } from './components/LogicTruthTableDrawer';
 import { Multimeter } from './components/instruments/Multimeter';
 import { Oscilloscope } from './components/instruments/Oscilloscope';
 import { ChallengePanel } from './components/ChallengePanel';
@@ -96,6 +97,9 @@ const RatingModal = lazy(() =>
 );
 const SparksShopModal = lazy(() =>
   import('./components/SparksShopModal').then((m) => ({ default: m.SparksShopModal }))
+);
+const LabReportModal = lazy(() =>
+  import('./components/LabReportModal').then((m) => ({ default: m.LabReportModal }))
 );
 
 const CyberGlassLoader: React.FC<{ label?: string; overlay?: boolean }> = ({
@@ -203,8 +207,13 @@ export function App() {
   const [activeRealExperiment, setActiveRealExperiment] = useState<RealExperiment | null>(null);
   const [showPrivacyModal, setShowPrivacyModal] = useState<boolean>(false);
   const [showProModal, setShowProModal] = useState<boolean>(false);
+  const [proHighlightReason, setProHighlightReason] = useState<string | undefined>(undefined);
+  const [proInitialSection, setProInitialSection] = useState<'pro' | 'addons'>('pro');
   const [showRatingModal, setShowRatingModal] = useState<boolean>(false);
   const [showSparksShopModal, setShowSparksShopModal] = useState<boolean>(false);
+  const [showLabReportModal, setShowLabReportModal] = useState<boolean>(false);
+  const [activeExperimentTitle, setActiveExperimentTitle] = useState<string | null>(null);
+  const live3dSnapshotRef = useRef<(() => string | null) | null>(null);
   const [tutorialActive, setTutorialActive] = useState<boolean>(() => shouldRunInitialTutorial());
   const [componentDrawerOpen, setComponentDrawerOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : false
@@ -213,6 +222,26 @@ export function App() {
   const [componentDrawerHeight, setComponentDrawerHeight] = useState<number>(0);
   const [reset3dCameraTrigger, setReset3dCameraTrigger] = useState<number>(0);
   const [isPro, setIsPro] = useState<boolean>(billingService.isPro);
+  const [hasLogicPack, setHasLogicPack] = useState<boolean>(() => billingService.hasLogicPack());
+  const [hasSensorsPack, setHasSensorsPack] = useState<boolean>(() => billingService.hasSensorsPack());
+  const [hasPdfPack, setHasPdfPack] = useState<boolean>(() => billingService.hasPdfPack());
+
+  const openProModal = useCallback((reason?: string) => {
+    setProHighlightReason(reason);
+    setShowProModal(true);
+  }, []);
+
+  const handleOpenLabReport = useCallback(() => {
+    if (billingService.hasPdfPack()) {
+      setShowLabReportModal(true);
+    } else {
+      openProModal('Unlock Multi-Page PDF Lab Report & BOM Export');
+    }
+  }, [openProModal]);
+
+  const handleRegister3DSnapshot = useCallback((fn: (() => string | null) | null) => {
+    live3dSnapshotRef.current = fn;
+  }, []);
   const [bannerSafeOffset, setBannerSafeOffset] = useState<number>(() => adService.getBannerMetrics().safeOffset);
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
   const [floatingPopups, setFloatingPopups] = useState<
@@ -340,6 +369,10 @@ export function App() {
     NativeBridge.init();
 
     const unregisterBack = NativeBridge.registerBackButton(() => {
+      if (showLabReportModal) {
+        setShowLabReportModal(false);
+        return true;
+      }
       if (showShareModal) {
         setShowShareModal(false);
         return true;
@@ -385,7 +418,7 @@ export function App() {
     return () => {
       unregisterBack();
     };
-  }, [showShareModal, showPresetsModal, showPrivacyModal, showProModal, showRatingModal, selectedComponentId, wiringFromPinId, addToast]);
+  }, [showLabReportModal, showShareModal, showPresetsModal, showPrivacyModal, showProModal, showRatingModal, selectedComponentId, wiringFromPinId, addToast]);
 
   // 1. Google Play Billing check & Auto-revocation on Refund + AdMob Init
   useEffect(() => {
@@ -407,15 +440,24 @@ export function App() {
 
     const unsub = billingService.onProStatusChange((proActive) => {
       setIsPro(proActive);
+      setHasLogicPack(billingService.hasLogicPack());
+      setHasSensorsPack(billingService.hasSensorsPack());
+      setHasPdfPack(billingService.hasPdfPack());
       if (proActive) {
         adService.removeBanner().catch(() => {});
       } else {
         adService.showBanner().catch(() => {});
       }
     });
+    const unsubEntitlement = billingService.onEntitlementChange(() => {
+      setHasLogicPack(billingService.hasLogicPack());
+      setHasSensorsPack(billingService.hasSensorsPack());
+      setHasPdfPack(billingService.hasPdfPack());
+    });
     return () => {
       unsubBanner();
       unsub();
+      unsubEntitlement();
     };
   }, [addToast]);
 
@@ -426,7 +468,8 @@ export function App() {
     showRealLabModal ||
     showPrivacyModal ||
     showProModal ||
-    showRatingModal;
+    showRatingModal ||
+    showLabReportModal;
 
   useEffect(() => {
     adService.setOverlayOpen('app_modal', hasOverlayModal).catch(() => {});
@@ -680,6 +723,7 @@ export function App() {
       solverRef.current.reset();
       particleSystemRef.current.clear();
       setActiveRealExperiment(exp);
+      setActiveExperimentTitle(exp.name);
       setIsSimulating(true);
       setGameMode('sandbox');
       if (mode === '3d') {
@@ -806,7 +850,7 @@ export function App() {
     let isCancelled = false;
     let lastTime = performance.now();
     const lowEnd = isLowEndDevice();
-    const minFrameIntervalMs = lowEnd ? 33 : 0; // ~30 FPS cap on budget Android GPUs
+    const minFrameIntervalMs = viewMode === '3d' ? 80 : lowEnd ? 33 : 0; // In 3D mode, match 12.5 Hz UI sync rate so we don't burn 600 substeps/sec behind WebGL
 
     // Precompute pin map once per circuit change instead of 60x/sec
     const pinMap = new Map<string, CircuitPin>();
@@ -833,10 +877,11 @@ export function App() {
       let sim = simResultRef.current;
       if (isSimulating) {
         const prevSim = simResultRef.current;
+        const shieldActive = gameProgressService.isOverloadShieldActive();
         sim = solverRef.current.step(components, wires, {
           dt: 0.001,
           subSteps: 10,
-          willItBlow,
+          willItBlow: willItBlow && !shieldActive,
           oscilloscopeProbePinId: oscilloscope.enabled ? oscilloscope.probe.attachedPinId : null,
           oscilloscopeGroundPinId: oscilloscope.enabled ? oscilloscope.groundProbe.attachedPinId : null,
         });
@@ -912,28 +957,30 @@ export function App() {
           soundFX.stopBurn();
         }
 
-        // Continuous lingering smoke on blown/charred components + pre-explosion overheat warning smoke
-        for (const comp of components) {
-          if (sim.blownComponents.has(comp.id)) {
-            particleSystemRef.current.triggerLingeringSmoke(comp.x * gridSize, comp.y * gridSize);
-          } else if (willItBlow) {
-            if (comp.type === 'led') {
-              const ledCurrent = Math.abs(sim.branchCurrents.get(comp.id) ?? 0);
-              if (ledCurrent > 0.021) {
-                particleSystemRef.current.triggerOverheatSmoke(
-                  comp.x * gridSize,
-                  comp.y * gridSize,
-                  Math.min(1, ledCurrent / 0.03)
-                );
-              }
-            } else if (comp.type === 'resistor') {
-              const resPower = Math.abs(sim.componentPower.get(comp.id) ?? 0);
-              if (resPower > 0.18) {
-                particleSystemRef.current.triggerOverheatSmoke(
-                  comp.x * gridSize,
-                  comp.y * gridSize,
-                  Math.min(1, resPower / 0.25)
-                );
+        // Continuous lingering smoke on blown/charred components + pre-explosion overheat warning smoke (2D canvas only)
+        if (viewMode !== '3d') {
+          for (const comp of components) {
+            if (sim.blownComponents.has(comp.id)) {
+              particleSystemRef.current.triggerLingeringSmoke(comp.x * gridSize, comp.y * gridSize);
+            } else if (willItBlow) {
+              if (comp.type === 'led') {
+                const ledCurrent = Math.abs(sim.branchCurrents.get(comp.id) ?? 0);
+                if (ledCurrent > 0.021) {
+                  particleSystemRef.current.triggerOverheatSmoke(
+                    comp.x * gridSize,
+                    comp.y * gridSize,
+                    Math.min(1, ledCurrent / 0.03)
+                  );
+                }
+              } else if (comp.type === 'resistor') {
+                const resPower = Math.abs(sim.componentPower.get(comp.id) ?? 0);
+                if (resPower > 0.18) {
+                  particleSystemRef.current.triggerOverheatSmoke(
+                    comp.x * gridSize,
+                    comp.y * gridSize,
+                    Math.min(1, resPower / 0.25)
+                  );
+                }
               }
             }
           }
@@ -1380,14 +1427,26 @@ export function App() {
     if (!type || !COMPONENT_REGISTRY[type]) return;
 
     const meta = COMPONENT_REGISTRY[type];
-    if (meta.isPro && !isPro) {
+    if (!billingService.canAccessComponent(type, meta.isPro)) {
+      const isLogic = billingService.isLogicComponent(type);
+      const isSensor = billingService.isSensorsComponent(type);
+      const reason = isLogic
+        ? `Unlock ${meta.name} with EITHER ElectroLab Pro OR the one-time Logic Gates & ICs Pack.`
+        : isSensor
+        ? `Unlock ${meta.name} with EITHER ElectroLab Pro OR the one-time Power & Sensors Pack.`
+        : `Unlock ${meta.name} with ElectroLab Pro.`;
       soundFX.playClick();
       NativeBridge.haptic('warning');
-      setShowProModal(true);
-      addToast('info', `${meta.name} (PRO)`, 'Unlock all advanced ICs, sensors & real experiments with ElectroLab Pro.', {
-        label: 'Unlock PRO',
-        onClick: () => setShowProModal(true),
-      });
+      openProModal(reason);
+      addToast(
+        'info',
+        isLogic ? `${meta.name} (Logic Pack)` : isSensor ? `${meta.name} (Sensors Pack)` : `${meta.name} (PRO)`,
+        reason,
+        {
+          label: isLogic || isSensor ? 'Unlock Pack' : 'Unlock PRO',
+          onClick: () => openProModal(reason),
+        }
+      );
       return;
     }
 
@@ -1421,14 +1480,26 @@ export function App() {
     const meta = COMPONENT_REGISTRY[type];
     if (!meta) return;
 
-    if (meta.isPro && !isPro) {
+    if (!billingService.canAccessComponent(type, meta.isPro)) {
+      const isLogic = billingService.isLogicComponent(type);
+      const isSensor = billingService.isSensorsComponent(type);
+      const reason = isLogic
+        ? `Unlock ${meta.name} with EITHER ElectroLab Pro OR the one-time Logic Gates & ICs Pack.`
+        : isSensor
+        ? `Unlock ${meta.name} with EITHER ElectroLab Pro OR the one-time Power & Sensors Pack.`
+        : `Unlock ${meta.name} with ElectroLab Pro.`;
       soundFX.playClick();
       NativeBridge.haptic('warning');
-      setShowProModal(true);
-      addToast('info', `${meta.name} (PRO)`, 'Unlock all advanced ICs, sensors & real experiments with ElectroLab Pro.', {
-        label: 'Unlock PRO',
-        onClick: () => setShowProModal(true),
-      });
+      openProModal(reason);
+      addToast(
+        'info',
+        isLogic ? `${meta.name} (Logic Pack)` : isSensor ? `${meta.name} (Sensors Pack)` : `${meta.name} (PRO)`,
+        reason,
+        {
+          label: isLogic || isSensor ? 'Unlock Pack' : 'Unlock PRO',
+          onClick: () => openProModal(reason),
+        }
+      );
       return;
     }
 
@@ -1769,7 +1840,9 @@ export function App() {
         onExportImage={handleExportImage}
         onClearBoard={handleClearBoard}
         isPro={isPro}
-        onOpenProModal={() => setShowProModal(true)}
+        hasPdfPack={hasPdfPack}
+        onOpenProModal={openProModal}
+        onOpenLabReport={handleOpenLabReport}
         onRateApp={() => setShowRatingModal(true)}
         onReplayTutorial={handleStartTutorial}
         onCheckUpdates={() => {
@@ -1824,6 +1897,7 @@ export function App() {
             onSpawnComponent={handleSpawnComponent}
             glassTheme={glassTheme}
             resetCameraTrigger={reset3dCameraTrigger}
+            onRegisterSnapshot={handleRegister3DSnapshot}
           />
         </Suspense>
       ) : (
@@ -2319,11 +2393,24 @@ export function App() {
         <ComponentDrawer
           onSpawnComponent={handleSpawnComponent}
           isPro={isPro}
-          onOpenProModal={() => setShowProModal(true)}
+          hasLogicPack={hasLogicPack}
+          hasSensorsPack={hasSensorsPack}
+          onOpenProModal={openProModal}
           activeScreen={activeScreen}
           glassTheme={glassTheme}
           onOpenChange={setComponentDrawerOpen}
           onLayoutChange={handleDrawerLayoutChange}
+        />
+      )}
+
+      {/* Interactive Truth Table & Live Input Toggle Drawer for Logic Gates & NE555 */}
+      {selectedComponent && billingService.isLogicComponent(selectedComponent.type) && (
+        <LogicTruthTableDrawer
+          component={selectedComponent}
+          components={components}
+          wires={wires}
+          simulation={simResult}
+          onUpdateComponent={handleUpdateComponent}
         />
       )}
 
@@ -2391,9 +2478,11 @@ export function App() {
       {showPresetsModal && (
         <Suspense fallback={<CyberGlassLoader label="Loading Presets..." overlay />}>
           <PresetsModal
-            onSelectPreset={(comps, wrs) => {
+            onSelectPreset={(comps, wrs, presetTitle) => {
               setComponents(comps);
               setWires(wrs);
+              setActiveExperimentTitle(presetTitle || null);
+              setActiveRealExperiment(null);
               setSelectedComponentId(null);
               setWiringFromPinId(null);
               clearHistory();
@@ -2403,7 +2492,9 @@ export function App() {
             }}
             onClose={() => setShowPresetsModal(false)}
             isPro={isPro}
-            onOpenProModal={() => setShowProModal(true)}
+            hasLogicPack={hasLogicPack}
+            hasSensorsPack={hasSensorsPack}
+            onOpenProModal={openProModal}
             currentComponents={components}
             currentWires={wires}
           />
@@ -2417,7 +2508,8 @@ export function App() {
             onSelectExperiment={handleSelectRealExperiment}
             onClose={() => setShowRealLabModal(false)}
             isPro={isPro}
-            onOpenProModal={() => setShowProModal(true)}
+            hasSensorsPack={hasSensorsPack}
+            onOpenProModal={openProModal}
           />
         </Suspense>
       )}
@@ -2427,6 +2519,7 @@ export function App() {
         <RealEnvironmentWidget
           experiment={activeRealExperiment}
           components={components}
+          simulation={simResult}
           onUpdateComponentProperty={handleUpdateComponentProperty}
           onClose={() => setActiveRealExperiment(null)}
         />
@@ -2451,10 +2544,32 @@ export function App() {
             }}
             onClose={() => setShowShareModal(false)}
             isPro={isPro}
-            onOpenProModal={() => setShowProModal(true)}
+            hasPdfPack={hasPdfPack}
+            onOpenProModal={openProModal}
+            onOpenLabReport={handleOpenLabReport}
             onExportBlueprintImage={handleExportImage}
             canvasElement={canvasRef.current}
             onPromptRating={() => setShowRatingModal(true)}
+          />
+        </Suspense>
+      )}
+
+      {/* Multi-Page PDF Lab Report & BOM Customization Modal */}
+      {showLabReportModal && (
+        <Suspense fallback={<CyberGlassLoader label="Loading Report Builder..." overlay />}>
+          <LabReportModal
+            components={components}
+            wires={wires}
+            simulation={simResult}
+            activeExperimentTitle={
+              activeExperimentTitle ||
+              (gameMode === 'challenge' ? currentChallenge?.title : null)
+            }
+            isPro={isPro}
+            onCapture3DSnapshot={() => live3dSnapshotRef.current?.() ?? null}
+            onClose={() => setShowLabReportModal(false)}
+            onSuccess={(msg) => addToast('success', 'PDF Lab Report Ready!', msg)}
+            onError={(msg) => addToast('warning', 'PDF Export Notice', msg)}
           />
         </Suspense>
       )}
@@ -2474,10 +2589,19 @@ export function App() {
         <Suspense fallback={<CyberGlassLoader label="Loading Pro Upgrade..." overlay />}>
           <ProUpgradeModal
             isOpen={showProModal}
-            onClose={() => setShowProModal(false)}
+            highlightReason={proHighlightReason}
+            initialSection={proInitialSection}
+            onClose={() => {
+              setShowProModal(false);
+              setProHighlightReason(undefined);
+              setProInitialSection('pro');
+            }}
             onSuccess={() => {
-              setIsPro(true);
-              addToast('success', 'Welcome to Pro!', 'All laboratory instruments & levels are unlocked.');
+              setIsPro(billingService.isPro);
+              setHasLogicPack(billingService.hasLogicPack());
+              setHasSensorsPack(billingService.hasSensorsPack());
+              setHasPdfPack(billingService.hasPdfPack());
+              addToast('success', 'Welcome to Pro!', 'Ad-free experience & Pro features are now unlocked.');
             }}
           />
         </Suspense>
@@ -2500,6 +2624,11 @@ export function App() {
           <SparksShopModal
             onClose={() => setShowSparksShopModal(false)}
             onToast={addToast}
+            onOpenSparksPacks={() => {
+              setShowSparksShopModal(false);
+              setProInitialSection('addons');
+              setShowProModal(true);
+            }}
           />
         </Suspense>
       )}

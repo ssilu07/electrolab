@@ -4,6 +4,7 @@ import { COMPONENT_REGISTRY } from '../engine/ComponentRegistry';
 import { soundFX } from '../audio/SoundFX';
 import { adService } from '../services/adService';
 import { ratingService } from '../services/ratingService';
+import { billingService } from '../services/billingService';
 import {
   X,
   Copy,
@@ -15,6 +16,8 @@ import {
   Printer,
   Camera,
   GraduationCap,
+  Lock,
+  FileText,
 } from 'lucide-react';
 
 export interface ShareModalProps {
@@ -25,7 +28,9 @@ export interface ShareModalProps {
   onLoadCircuit: (components: CircuitComponent[], wires: CircuitWire[]) => void;
   onClose: () => void;
   isPro?: boolean;
-  onOpenProModal?: () => void;
+  hasPdfPack?: boolean;
+  onOpenProModal?: (highlightReason?: string) => void;
+  onOpenLabReport?: () => void;
   onExportBlueprintImage?: () => void;
   canvasElement?: HTMLCanvasElement | null;
   onPromptRating?: () => void;
@@ -39,11 +44,14 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   onLoadCircuit,
   onClose,
   isPro = false,
-  onOpenProModal: _onOpenProModal,
+  hasPdfPack,
+  onOpenProModal,
+  onOpenLabReport,
   onExportBlueprintImage,
   canvasElement,
   onPromptRating,
 }) => {
+  const canExportPdf = hasPdfPack ?? billingService.hasPdfPack();
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
   const [pdfGenerating, setPdfGenerating] = useState(false);
@@ -111,9 +119,27 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   };
 
   /**
-   * Generates a fully formatted, college/school-ready Academic Lab Report
-   * Includes embedded schematic diagram, Bill of Materials, measurement telemetry,
-   * theoretical verification of Ohm's & Kirchhoff's laws, and print/PDF triggers.
+   * Opens the Multi-Page PDF Lab Report customization dialog if unlocked,
+   * or triggers ProUpgradeModal with the PDF Pack highlight reason if locked.
+   */
+  const handleOpenPdfReport = () => {
+    soundFX.playClick(1.1);
+    if (!canExportPdf) {
+      onClose();
+      onOpenProModal?.('Unlock Multi-Page PDF Lab Report & BOM Export');
+      return;
+    }
+    if (onOpenLabReport) {
+      onClose();
+      onOpenLabReport();
+      return;
+    }
+    // Fallback if parent did not wire LabReportModal
+    handleExportAcademicPdf();
+  };
+
+  /**
+   * Legacy HTML print fallback (`window.print()`)
    */
   const handleExportAcademicPdf = () => {
     soundFX.playVictory();
@@ -524,28 +550,56 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           </button>
         </div>
 
-        {/* 1-Click Academic PDF Lab Report Button (Feature 3) */}
-        <div className="p-3.5 rounded-2xl bg-gradient-to-r from-sky-950/40 via-slate-900 to-indigo-950/40 border border-cyan-500/30 flex items-center justify-between gap-3 shadow-lg">
+        {/* Multi-Page PDF Lab Report & BOM Export (Gated by electrolab_pack_pdf or Pro) */}
+        <div
+          className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 shadow-lg ${
+            canExportPdf
+              ? 'bg-gradient-to-r from-sky-950/50 via-slate-900 to-emerald-950/40 border-cyan-500/40'
+              : 'bg-gradient-to-r from-amber-950/35 via-slate-900 to-slate-950 border-amber-500/35'
+          }`}
+        >
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
-              <GraduationCap className="w-4 h-4 text-cyan-400" />
-              <span>Academic Lab Report (PDF & Print)</span>
-              <span className="text-[9px] font-mono px-1.5 py-0.2 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold">
-                STUDENT
-              </span>
+            <div className="flex items-center gap-1.5 text-xs font-bold text-white flex-wrap">
+              <GraduationCap className={`w-4 h-4 ${canExportPdf ? 'text-cyan-400' : 'text-amber-400'}`} />
+              <span>Export PDF Lab Report</span>
+              {canExportPdf ? (
+                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold">
+                  5-PAGE A4
+                </span>
+              ) : (
+                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold inline-flex items-center gap-0.5">
+                  <Lock className="w-2.5 h-2.5" />
+                  LOCKED
+                </span>
+              )}
             </div>
             <p className="text-[10px] text-slate-400 mt-1 leading-snug">
-              Complete college-ready assignment with schematic diagram, BOM, oscilloscope readings & theory verification
+              Submission-ready A4 PDF with IEEE schematic, 3D snapshot, BOM color bands, formulas, truth table &amp; viva Q&amp;A
             </p>
           </div>
           <button
-            onClick={handleExportAcademicPdf}
-            className="shrink-0 px-3.5 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-md bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-black shadow-cyan-500/25 active:scale-95"
+            onClick={handleOpenPdfReport}
+            className={`shrink-0 px-3.5 py-2.5 rounded-xl text-xs transition flex items-center gap-1.5 shadow-md font-black active:scale-95 ${
+              canExportPdf
+                ? 'bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 shadow-cyan-500/25'
+                : 'bg-gradient-to-r from-amber-500 to-yellow-400 hover:from-amber-400 hover:to-yellow-300 text-slate-950 shadow-amber-500/25'
+            }`}
           >
-            <Printer className="w-4 h-4" />
-            <span>{pdfGenerating ? 'Preparing...' : 'Export PDF'}</span>
+            {canExportPdf ? <FileText className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+            <span>{pdfGenerating ? 'Preparing...' : canExportPdf ? 'Export PDF' : 'Unlock PDF'}</span>
           </button>
         </div>
+
+        {/* Optional quick browser Print fallback */}
+        {canExportPdf && (
+          <button
+            onClick={handleExportAcademicPdf}
+            className="w-full -mt-2 py-1.5 rounded-xl text-[10px] font-semibold text-slate-400 hover:text-cyan-300 flex items-center justify-center gap-1 transition"
+          >
+            <Printer className="w-3 h-3" />
+            <span>Quick HTML Print Fallback (window.print)</span>
+          </button>
+        )}
 
         {/* 1-Click High-Res Image & JSON Exports */}
         <div className="grid grid-cols-2 gap-2.5">
