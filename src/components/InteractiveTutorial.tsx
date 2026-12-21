@@ -40,6 +40,7 @@ interface InteractiveTutorialProps {
   selectedComponentId: string | null;
   activeScreen: string;
   viewMode: string;
+  pin3DProjectorRef?: React.RefObject<((pinId: string) => { x: number; y: number } | null) | null>;
   onComplete: () => void;
   onSkip: () => void;
 }
@@ -75,6 +76,7 @@ export const InteractiveTutorial: React.FC<InteractiveTutorialProps> = memo(({
   selectedComponentId,
   activeScreen,
   viewMode,
+  pin3DProjectorRef,
   onComplete,
   onSkip,
 }) => {
@@ -85,6 +87,12 @@ export const InteractiveTutorial: React.FC<InteractiveTutorialProps> = memo(({
   const initialVoltageRef = useRef<number>(9.0);
   const confettiFiredRef = useRef<boolean>(false);
   const glideHandRef = useRef<HTMLDivElement>(null);
+  const tapHandRef = useRef<HTMLDivElement>(null);
+  const startRingRef = useRef<HTMLDivElement>(null);
+  const endRingRef = useRef<HTMLDivElement>(null);
+  const arcPathRef = useRef<SVGPathElement>(null);
+  const guideWrapperRef = useRef<HTMLDivElement>(null);
+  const is3DMode = activeScreen === '3d' || viewMode === '3d';
 
   // Reset internal state whenever tutorial becomes active
   useEffect(() => {
@@ -96,13 +104,17 @@ export const InteractiveTutorial: React.FC<InteractiveTutorialProps> = memo(({
     }
   }, [active]);
 
-  // Helper: convert world coordinates to viewport pixel coordinates
+  // Helper: convert 2D world coordinates to viewport pixel coordinates
   const worldToScreen = (wx: number, wy: number): ScreenPoint => ({
     x: wx * zoom + pan.x,
     y: wy * zoom + pan.y,
   });
 
   const getPinScreenPos = (pinId: string): ScreenPoint | null => {
+    if (is3DMode) {
+      const projector = pin3DProjectorRef?.current;
+      return projector ? projector(pinId) : null;
+    }
     const compId = pinId.split(':')[0];
     const comp = components.find((c) => c.id === compId);
     if (!comp) return null;
@@ -112,10 +124,18 @@ export const InteractiveTutorial: React.FC<InteractiveTutorialProps> = memo(({
   };
 
   const getCompScreenPos = (compId: string): ScreenPoint | null => {
+    if (is3DMode) {
+      const projector = pin3DProjectorRef?.current;
+      return projector ? projector(compId) : null;
+    }
     const comp = components.find((c) => c.id === compId);
     if (!comp) return null;
     return worldToScreen(comp.x * gridSize, comp.y * gridSize);
   };
+
+  // Keep latest lookup helpers in a ref so the rAF loop always reads live 3D projections
+  const getPinScreenPosRef = useRef(getPinScreenPos);
+  getPinScreenPosRef.current = getPinScreenPos;
 
   const pinStart = active ? getPinScreenPos('tut_res:p2') : null;
   const pinEnd = active ? getPinScreenPos('tut_led:anode') : null;
@@ -124,25 +144,53 @@ export const InteractiveTutorial: React.FC<InteractiveTutorialProps> = memo(({
   const isWiringFromLed = wiringFromPinId === 'tut_led:anode';
   const isBatSelected = selectedComponentId === 'tut_bat';
 
-  // Silky 60/120 FPS GPU transform loop for the gliding hand in Step 1 (zero React re-renders!)
+  // Silky 60/120 FPS GPU transform loop for Step 1 guide (always tracks live 3D camera & 2D pan/zoom!)
   useEffect(() => {
-    if (!active || step !== 'wire_led' || !pinStart || !pinEnd) return;
-    if (isWiringFromRes || isWiringFromLed) return;
-
-    const sx = pinStart.x;
-    const sy = pinStart.y;
-    const ex = pinEnd.x;
-    const ey = pinEnd.y;
-    const cx = (sx + ex) / 2;
-    const cy = Math.min(sy, ey) - 44;
+    if (!active || step !== 'wire_led') return;
 
     let rafId = 0;
     const durationMs = 1550;
     const startTime = performance.now();
 
     const tick = (now: number) => {
-      const el = glideHandRef.current;
-      if (el) {
+      const s = getPinScreenPosRef.current('tut_res:p2');
+      const e = getPinScreenPosRef.current('tut_led:anode');
+      const wrapper = guideWrapperRef.current;
+
+      if (!s || !e) {
+        if (wrapper) wrapper.style.visibility = 'hidden';
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      if (wrapper) wrapper.style.visibility = 'visible';
+
+      const sx = s.x;
+      const sy = s.y;
+      const ex = e.x;
+      const ey = e.y;
+      const cx = (sx + ex) / 2;
+      const cy = Math.min(sy, ey) - 44;
+
+      if (arcPathRef.current) {
+        arcPathRef.current.setAttribute('d', `M ${sx} ${sy} Q ${cx} ${cy} ${ex} ${ey}`);
+      }
+      if (startRingRef.current) {
+        startRingRef.current.style.left = `${sx}px`;
+        startRingRef.current.style.top = `${sy}px`;
+      }
+      if (endRingRef.current) {
+        endRingRef.current.style.left = `${ex}px`;
+        endRingRef.current.style.top = `${ey}px`;
+      }
+
+      if (isWiringFromRes || isWiringFromLed) {
+        if (tapHandRef.current) {
+          const target = isWiringFromRes ? e : s;
+          tapHandRef.current.style.left = `${target.x}px`;
+          tapHandRef.current.style.top = `${target.y + 12}px`;
+        }
+      } else if (glideHandRef.current) {
         const raw = ((now - startTime) % durationMs) / durationMs;
         // Smooth ease-in-out cubic curve with brief pause at endpoints
         const t =
@@ -160,23 +208,15 @@ export const InteractiveTutorial: React.FC<InteractiveTutorialProps> = memo(({
         const y = inv * inv * sy + 2 * inv * t * cy + t * t * ey;
         const scale = raw < 0.12 || raw > 0.88 ? 0.9 : 1.05;
 
-        el.style.transform = `translate3d(${x}px, ${y + 6}px, 0) translate(-35%, 0) scale(${scale})`;
+        glideHandRef.current.style.transform = `translate3d(${x}px, ${y + 6}px, 0) translate(-35%, 0) scale(${scale})`;
       }
+
       rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [
-    active,
-    step,
-    isWiringFromRes,
-    isWiringFromLed,
-    pinStart?.x,
-    pinStart?.y,
-    pinEnd?.x,
-    pinEnd?.y,
-  ]);
+  }, [active, step, isWiringFromRes, isWiringFromLed, is3DMode]);
 
   // Detect Step 1 completion: wire connected between tut_res:p2 and tut_led:anode
   useEffect(() => {
@@ -257,16 +297,25 @@ export const InteractiveTutorial: React.FC<InteractiveTutorialProps> = memo(({
 
   if (!active) return null;
 
-  // Step 1: GPU-composited wire guide (pure CSS dash + 60fps translate3d hand)
+  // Step 1: GPU-composited wire guide (pure CSS dash + 60fps translate3d hand synced to live 3D/2D pins)
   const renderWireGuide = () => {
-    if (step !== 'wire_led' || !pinStart || !pinEnd) return null;
-    const midX = (pinStart.x + pinEnd.x) / 2;
-    const midY = Math.min(pinStart.y, pinEnd.y) - 44;
-    const pathD = `M ${pinStart.x} ${pinStart.y} Q ${midX} ${midY} ${pinEnd.x} ${pinEnd.y}`;
+    if (step !== 'wire_led') return null;
+    const sx = pinStart?.x ?? 0;
+    const sy = pinStart?.y ?? 0;
+    const ex = pinEnd?.x ?? 0;
+    const ey = pinEnd?.y ?? 0;
+    const midX = (sx + ex) / 2;
+    const midY = Math.min(sy, ey) - 44;
+    const pathD = `M ${sx} ${sy} Q ${midX} ${midY} ${ex} ${ey}`;
     const targetPin = isWiringFromRes ? pinEnd : isWiringFromLed ? pinStart : null;
+    const initiallyVisible = Boolean(pinStart && pinEnd);
 
     return (
-      <div className="fixed inset-0 pointer-events-none z-30 overflow-hidden">
+      <div
+        ref={guideWrapperRef}
+        style={{ visibility: initiallyVisible ? 'visible' : 'hidden' }}
+        className="fixed inset-0 pointer-events-none z-30 overflow-hidden"
+      >
         <svg className="w-full h-full overflow-visible">
           <defs>
             <linearGradient id="tutArrowGrad" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -278,6 +327,7 @@ export const InteractiveTutorial: React.FC<InteractiveTutorialProps> = memo(({
             </marker>
           </defs>
           <path
+            ref={arcPathRef}
             d={pathD}
             fill="none"
             stroke="url(#tutArrowGrad)"
@@ -291,9 +341,10 @@ export const InteractiveTutorial: React.FC<InteractiveTutorialProps> = memo(({
 
         {/* GPU Pulsing Ring on Resistor Pin */}
         <div
+          ref={startRingRef}
           style={{
-            left: `${pinStart.x}px`,
-            top: `${pinStart.y}px`,
+            left: `${sx}px`,
+            top: `${sy}px`,
             animation: !isWiringFromRes ? 'tutPulseRing 1.1s ease-in-out infinite' : undefined,
             transform: isWiringFromRes ? 'translate(-50%, -50%)' : undefined,
           }}
@@ -302,9 +353,10 @@ export const InteractiveTutorial: React.FC<InteractiveTutorialProps> = memo(({
 
         {/* GPU Pulsing Ring on LED Pin */}
         <div
+          ref={endRingRef}
           style={{
-            left: `${pinEnd.x}px`,
-            top: `${pinEnd.y}px`,
+            left: `${ex}px`,
+            top: `${ey}px`,
             animation: isWiringFromRes ? 'tutPulseRing 0.9s ease-in-out infinite' : undefined,
             transform: !isWiringFromRes ? 'translate(-50%, -50%)' : undefined,
           }}
@@ -312,19 +364,20 @@ export const InteractiveTutorial: React.FC<InteractiveTutorialProps> = memo(({
         />
 
         {/* GPU 60 FPS Gliding Hand or Bouncing Tap Hand */}
-        {!targetPin ? (
+        {!isWiringFromRes && !isWiringFromLed ? (
           <div
             ref={glideHandRef}
-            style={{ left: 0, top: 0, transform: `translate3d(${pinStart.x}px, ${pinStart.y + 6}px, 0) translate(-35%, 0)` }}
+            style={{ left: 0, top: 0, transform: `translate3d(${sx}px, ${sy + 6}px, 0) translate(-35%, 0)` }}
             className="fixed text-2xl leading-none select-none will-change-transform"
           >
             👆
           </div>
         ) : (
           <div
+            ref={tapHandRef}
             style={{
-              left: `${targetPin.x}px`,
-              top: `${targetPin.y + 12}px`,
+              left: `${targetPin?.x ?? 0}px`,
+              top: `${(targetPin?.y ?? 0) + 12}px`,
               animation: 'tutTapBounce 0.75s ease-in-out infinite',
             }}
             className="fixed text-2xl leading-none select-none will-change-transform"

@@ -19,7 +19,8 @@ import { billingService } from './billingService';
  * Set IS_TEST_MODE to true during local device testing so real ads are never clicked.
  */
 export const ADMOB_CONFIG = {
-  IS_TEST_MODE: false,
+  // Automatically true when built with VITE_AD_TEST_MODE=true (safe local device testing)
+  IS_TEST_MODE: import.meta.env.VITE_AD_TEST_MODE === 'true',
 
   TEST_ADS: {
     APP_ID: 'ca-app-pub-3940256099942544~3347511713',
@@ -134,7 +135,8 @@ class AdService {
       this.privacyOptionsRequired = updated.privacyOptionsRequirementStatus === 'REQUIRED';
       return true;
     } catch (err) {
-      console.warn('[AdService] Failed to show privacy options form:', err);
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[AdService] Failed to show privacy options form: ${msg}`);
       return false;
     }
   }
@@ -276,9 +278,10 @@ class AdService {
     }
 
     try {
-      // Request Google UMP consent (GDPR/EEA/UK) before initializing ads for higher fill & eCPM
+      // Request Google UMP consent (GDPR/EEA/UK) before initializing ads for higher fill & eCPM.
+      // Skip in test mode to avoid noisy publisher-configuration errors during local debugging.
       let canRequestAds = true;
-      if (this.isOnline()) {
+      if (!ADMOB_CONFIG.IS_TEST_MODE && this.isOnline()) {
         try {
           const consentInfo = await Promise.race([
             AdMob.requestConsentInfo(),
@@ -299,7 +302,8 @@ class AdService {
             }
           }
         } catch (consentErr) {
-          console.warn('[AdService] UMP consent check skipped/failed:', consentErr);
+          const msg = consentErr instanceof Error ? consentErr.message : String(consentErr);
+          console.warn(`[AdService] UMP consent check skipped: ${msg}`);
         }
       }
 
@@ -310,6 +314,9 @@ class AdService {
 
       await AdMob.initialize({
         initializeForTesting: ADMOB_CONFIG.IS_TEST_MODE,
+        ...(ADMOB_CONFIG.IS_TEST_MODE
+          ? { testingDevices: ['6335766EB8928A6E0FBAA83C2F6F4A1D'] }
+          : {}),
       });
 
       // Track app foreground/background state so we never load/refresh ads in background

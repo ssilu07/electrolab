@@ -16,18 +16,28 @@ import {
   updateComponent3DSimState,
   updateWire3DSimState,
 } from './models3d';
-import { GLASS_THEMES } from '../../theme/glassTheme';
 import { gameProgressService, getBoardThemeConfig } from '../../services/gameProgressService';
 import { soundFX } from '../../audio/SoundFX';
 import { NativeBridge } from '../../utils/nativeBridge';
 import { getPerfTier } from '../../utils/devicePerf';
 
+function disposeTexture(tex: THREE.Texture | null | undefined): void {
+  if (tex && !tex.userData?.shared && typeof tex.dispose === 'function') {
+    tex.dispose();
+  }
+}
+
 function disposeMaterial(mat: THREE.Material | null | undefined): void {
   if (!mat) return;
   const stdMat = mat as THREE.MeshStandardMaterial;
-  if (stdMat.map && !stdMat.map.userData?.shared && typeof stdMat.map.dispose === 'function') {
-    stdMat.map.dispose();
-  }
+  disposeTexture(stdMat.map);
+  disposeTexture(stdMat.normalMap);
+  disposeTexture(stdMat.roughnessMap);
+  disposeTexture(stdMat.metalnessMap);
+  disposeTexture(stdMat.emissiveMap);
+  disposeTexture(stdMat.aoMap);
+  disposeTexture(stdMat.bumpMap);
+  disposeTexture(stdMat.alphaMap);
   if (typeof mat.dispose === 'function') {
     mat.dispose();
   }
@@ -76,6 +86,9 @@ interface Lab3DViewProps {
   glassTheme: GlassTheme;
   resetCameraTrigger?: number;
   onRegisterSnapshot?: (fn: (() => string | null) | null) => void;
+  onRegisterPinProjector?: (fn: ((pinId: string) => { x: number; y: number } | null) | null) => void;
+  isSimulating?: boolean;
+  isPaused?: boolean;
 }
 
 export const Lab3DView: React.FC<Lab3DViewProps> = ({
@@ -87,9 +100,12 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
   onUpdateComponent,
   onAddWire,
   onSpawnComponent,
-  glassTheme,
+  glassTheme: _glassTheme,
   resetCameraTrigger = 0,
   onRegisterSnapshot,
+  onRegisterPinProjector,
+  isSimulating = true,
+  isPaused = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -119,6 +135,72 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       onRegisterSnapshot(null);
     };
   }, [onRegisterSnapshot]);
+
+  // Register live 3D pin/component screen-coordinate projector (used by InteractiveTutorial)
+  useEffect(() => {
+    if (!onRegisterPinProjector) return;
+    const projVec = new THREE.Vector3();
+    const projectPin = (targetId: string): { x: number; y: number } | null => {
+      const camera = cameraRef.current;
+      const canvas = canvasRef.current;
+      if (!camera || !canvas) return null;
+
+      let found = false;
+
+      // 1. Prefer live pin marker mesh world position
+      const pinMarkersGroup = pinMarkersGroupRef.current;
+      if (pinMarkersGroup) {
+        const marker = pinMarkersGroup.children.find(
+          (child) => child.userData?.pinId === targetId
+        );
+        if (marker) {
+          marker.updateWorldMatrix(true, false);
+          projVec.setFromMatrixPosition(marker.matrixWorld);
+          found = true;
+        }
+      }
+
+      // 2. Fallback to pin coordinate map
+      if (!found) {
+        const pin = pinMapRef.current.get(targetId);
+        if (pin) {
+          projVec.set(pin.x, 0.08, pin.y);
+          found = true;
+        }
+      }
+
+      // 3. Fallback to component mesh world position (when targetId is a component id)
+      if (!found) {
+        const compMesh = compMeshMapRef.current.get(targetId);
+        if (compMesh) {
+          compMesh.updateWorldMatrix(true, false);
+          projVec.setFromMatrixPosition(compMesh.matrixWorld);
+          found = true;
+        }
+      }
+
+      if (!found) return null;
+
+      camera.updateMatrixWorld();
+      projVec.project(camera);
+
+      // Behind camera / outside depth range
+      if (projVec.z < -1 || projVec.z > 1) return null;
+
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+
+      return {
+        x: rect.left + (projVec.x * 0.5 + 0.5) * rect.width,
+        y: rect.top + (-projVec.y * 0.5 + 0.5) * rect.height,
+      };
+    };
+
+    onRegisterPinProjector(projectPin);
+    return () => {
+      onRegisterPinProjector(null);
+    };
+  }, [onRegisterPinProjector]);
   const controlsRef = useRef<OrbitControls | null>(null);
   const componentsGroupRef = useRef<THREE.Group | null>(null);
   const wiresGroupRef = useRef<THREE.Group | null>(null);
@@ -149,6 +231,14 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
   const pinMapRef = useRef<Map<string, CircuitPin>>(new Map());
   const previewRafRef = useRef<number>(0);
   const pendingPreviewRef = useRef<{ fromPinId: string; x: number; y: number } | null>(null);
+  const hasInitialCameraFitRef = useRef<boolean>(false);
+  const isSimulatingRef = useRef<boolean>(isSimulating);
+  isSimulatingRef.current = isSimulating;
+  const isPausedRef = useRef<boolean>(isPaused);
+  isPausedRef.current = isPaused;
+  const isOrbitingRef = useRef<boolean>(false);
+  const needsRenderRef = useRef<boolean>(true);
+  const wakeRenderRef = useRef<(() => void) | null>(null);
   const perfTier = React.useMemo(() => getPerfTier(), []);
   const blownKey = React.useMemo(
     () => Array.from(simulation.blownComponents).sort().join(','),
@@ -178,8 +268,6 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       setEquippedWireStyle(next.equippedWireStyle);
     });
   }, []);
-
-  const themeConfig = GLASS_THEMES[glassTheme] || GLASS_THEMES.cyber;
 
   // Smart Hint Computation: tells new users exactly which wire/pin to connect next
   const currentHint = React.useMemo(() => {
@@ -314,10 +402,10 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       alpha: true,
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowEnd ? 1 : isMid ? 1.15 : 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowEnd || isMid ? 1.0 : 1.5));
     renderer.shadowMap.enabled = !lowEnd;
     if (!lowEnd) {
-      renderer.shadowMap.type = THREE.PCFShadowMap;
+      renderer.shadowMap.type = isMid ? THREE.BasicShadowMap : THREE.PCFShadowMap;
     }
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
@@ -350,7 +438,7 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     keyLight.position.set(10, 24, 14);
     keyLight.castShadow = !lowEnd;
     if (!lowEnd) {
-      const shadowRes = isMid ? 1024 : 2048;
+      const shadowRes = isMid ? 512 : 2048;
       keyLight.shadow.mapSize.width = shadowRes;
       keyLight.shadow.mapSize.height = shadowRes;
       const cam = keyLight.shadow.camera;
@@ -529,26 +617,85 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      needsRenderRef.current = true;
+      wakeRenderRef.current?.();
     };
 
     window.addEventListener('resize', handleResize);
 
     // ------------------------------------------------------------------------
-    // ANIMATION RENDER LOOP (pauses cleanly when app is hidden / ad is shown)
+    // ANIMATION RENDER LOOP (on-demand when idle / paused when modal covers canvas)
     // ------------------------------------------------------------------------
     let reqId = 0;
     let isDisposed = false;
     let lastAnimTime = performance.now();
     const minFrameIntervalMs = lowEnd ? 33 : isMid ? 20 : 0; // ~30 FPS low / ~50 FPS mid / uncapped high
+    let lastCameraPos = camera.position.clone();
+    let lastControlsTarget = controls.target.clone();
+
+    const handleControlStart = () => {
+      isOrbitingRef.current = true;
+      needsRenderRef.current = true;
+      wakeRenderRef.current?.();
+    };
+    const handleControlEnd = () => {
+      isOrbitingRef.current = false;
+      needsRenderRef.current = true;
+    };
+    const handleControlChange = () => {
+      needsRenderRef.current = true;
+      wakeRenderRef.current?.();
+    };
+    controls.addEventListener('start', handleControlStart);
+    controls.addEventListener('end', handleControlEnd);
+    controls.addEventListener('change', handleControlChange);
+
+    const hasActiveAnimation = (): boolean => {
+      if (isCinematicSpinRef.current) return true;
+      if (isOrbitingRef.current) return true;
+      if (isDraggingWireRef.current) return true;
+      if (traumaRef.current > 0.001) return true;
+      if (hintGroupRef.current && hintGroupRef.current.children.length > 0) return true;
+      if (fxGroupRef.current && fxGroupRef.current.children.length > 0) return true;
+      if (isSimulatingRef.current) {
+        const sim = simulationRef.current;
+        if (sim.totalCurrent > 0.0001 || sim.hasShortCircuit) return true;
+        if (motorRotorsRef.current.some((r) => typeof r.userData.motorCurrent === 'number' && Math.abs(r.userData.motorCurrent) > 0.001)) {
+          return true;
+        }
+        if (wiresGroupRef.current) {
+          for (let i = 0; i < wiresGroupRef.current.children.length; i++) {
+            const mode = wiresGroupRef.current.children[i].userData?.animatedWireMode;
+            if (mode && mode !== 'none') return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const scheduleNextFrame = () => {
+      if (!isDisposed && !document.hidden && !isPausedRef.current && !reqId) {
+        reqId = requestAnimationFrame(animate);
+      }
+    };
+
+    wakeRenderRef.current = () => {
+      if (isDisposed || document.hidden || isPausedRef.current) return;
+      needsRenderRef.current = true;
+      if (!reqId) {
+        lastAnimTime = performance.now();
+        reqId = requestAnimationFrame(animate);
+      }
+    };
 
     const animate = () => {
-      if (isDisposed || document.hidden) {
-        reqId = 0;
+      reqId = 0;
+      if (isDisposed || document.hidden || isPausedRef.current) {
         return;
       }
-      reqId = requestAnimationFrame(animate);
       const now = performance.now();
       if (minFrameIntervalMs > 0 && now - lastAnimTime < minFrameIntervalMs) {
+        scheduleNextFrame();
         return;
       }
       const delta = Math.min(0.05, (now - lastAnimTime) / 1000);
@@ -563,6 +710,21 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       }
 
       controls.update();
+
+      const camMoved =
+        camera.position.distanceToSquared(lastCameraPos) > 1e-6 ||
+        controls.target.distanceToSquared(lastControlsTarget) > 1e-6;
+      if (camMoved) {
+        lastCameraPos.copy(camera.position);
+        lastControlsTarget.copy(controls.target);
+        needsRenderRef.current = true;
+      }
+
+      const animating = hasActiveAnimation();
+      if (!animating && !needsRenderRef.current) {
+        // Idle: stop burning 60fps until something changes or user interacts
+        return;
+      }
 
       // Pulse 3D Hint guide rings & arched beam if active
       if (hintGroupRef.current && hintGroupRef.current.children.length > 0) {
@@ -585,58 +747,60 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
         camera.position.y += Math.cos(now * 0.053) * s * 0.6;
       }
 
-      // Spin DC Motor fan rotors proportionally to current (cached array, no traverse!)
-      const rotors = motorRotorsRef.current;
-      for (let i = 0; i < rotors.length; i++) {
-        const rotor = rotors[i];
-        if (typeof rotor.userData.motorCurrent === 'number') {
-          rotor.rotation.y += rotor.userData.motorCurrent * delta * 14;
-        }
-      }
-
-      // Animate premium 3D wire skins (Plasma Pulse & Rainbow RGB Flow)
-      if (wiresGroupRef.current) {
-        const wChildren = wiresGroupRef.current.children;
-        const tSec = now * 0.001;
-        for (let i = 0; i < wChildren.length; i++) {
-          const wGroup = wChildren[i];
-          const mode = wGroup.userData?.animatedWireMode as 'none' | 'plasma' | 'rgb' | undefined;
-          const wMat = wGroup.userData?.wireMat as THREE.MeshStandardMaterial | undefined;
-          if (!wMat || !mode || mode === 'none') continue;
-          if (mode === 'plasma') {
-            const wave = 0.5 + 0.5 * Math.sin(tSec * 2.4 + i * 0.7);
-            wMat.color.setHSL(0.54 + wave * 0.28, 0.92, 0.56);
-            wMat.emissive.setHSL(0.76 - wave * 0.18, 0.95, 0.42);
-            wMat.emissiveIntensity = 0.55 + wave * 0.45;
-          } else if (mode === 'rgb') {
-            const hue = ((tSec * 0.32) + i * 0.16) % 1;
-            wMat.color.setHSL(hue, 0.95, 0.58);
-            wMat.emissive.setHSL(hue, 0.95, 0.42);
-            wMat.emissiveIntensity = 0.78;
+      if (isSimulatingRef.current) {
+        // Spin DC Motor fan rotors proportionally to current (cached array, no traverse!)
+        const rotors = motorRotorsRef.current;
+        for (let i = 0; i < rotors.length; i++) {
+          const rotor = rotors[i];
+          if (typeof rotor.userData.motorCurrent === 'number') {
+            rotor.rotation.y += rotor.userData.motorCurrent * delta * 14;
           }
         }
-      }
 
-      // Flowing electron charge pulses along active 3D wires (skip hidden groups!)
-      if (pulsesGroupRef.current) {
-        const groups = pulsesGroupRef.current.children;
-        for (let g = 0; g < groups.length; g++) {
-          const pulseGroup = groups[g];
-          if (!pulseGroup.visible) continue;
-          const nodes = pulseGroup.children;
-          for (let n = 0; n < nodes.length; n++) {
-            const pMesh = nodes[n];
-            const ud = pMesh.userData;
-            if (ud && ud.curve) {
-              const speed = ud.speed || 0.8;
-              let prog = ud.progress + speed * delta * 0.45;
-              if (prog > 1) prog -= 1;
-              if (prog < 0) prog += 1;
-              ud.progress = prog;
+        // Animate premium 3D wire skins (Plasma Pulse & Rainbow RGB Flow)
+        if (wiresGroupRef.current) {
+          const wChildren = wiresGroupRef.current.children;
+          const tSec = now * 0.001;
+          for (let i = 0; i < wChildren.length; i++) {
+            const wGroup = wChildren[i];
+            const mode = wGroup.userData?.animatedWireMode as 'none' | 'plasma' | 'rgb' | undefined;
+            const wMat = wGroup.userData?.wireMat as THREE.MeshStandardMaterial | undefined;
+            if (!wMat || !mode || mode === 'none') continue;
+            if (mode === 'plasma') {
+              const wave = 0.5 + 0.5 * Math.sin(tSec * 2.4 + i * 0.7);
+              wMat.color.setHSL(0.54 + wave * 0.28, 0.92, 0.56);
+              wMat.emissive.setHSL(0.76 - wave * 0.18, 0.95, 0.42);
+              wMat.emissiveIntensity = 0.55 + wave * 0.45;
+            } else if (mode === 'rgb') {
+              const hue = ((tSec * 0.32) + i * 0.16) % 1;
+              wMat.color.setHSL(hue, 0.95, 0.58);
+              wMat.emissive.setHSL(hue, 0.95, 0.42);
+              wMat.emissiveIntensity = 0.78;
+            }
+          }
+        }
 
-              ud.curve.getPoint(prog, pMesh.position);
-              const pulseScale = 0.9 + 0.25 * Math.sin(now * 0.012 + prog * 6.28);
-              pMesh.scale.setScalar(pulseScale);
+        // Flowing electron charge pulses along active 3D wires (skip hidden groups!)
+        if (pulsesGroupRef.current) {
+          const groups = pulsesGroupRef.current.children;
+          for (let g = 0; g < groups.length; g++) {
+            const pulseGroup = groups[g];
+            if (!pulseGroup.visible) continue;
+            const nodes = pulseGroup.children;
+            for (let n = 0; n < nodes.length; n++) {
+              const pMesh = nodes[n];
+              const ud = pMesh.userData;
+              if (ud && ud.curve) {
+                const speed = ud.speed || 0.8;
+                let prog = ud.progress + speed * delta * 0.45;
+                if (prog > 1) prog -= 1;
+                if (prog < 0) prog += 1;
+                ud.progress = prog;
+
+                ud.curve.getPoint(prog, pMesh.position);
+                const pulseScale = 0.9 + 0.25 * Math.sin(now * 0.012 + prog * 6.28);
+                pMesh.scale.setScalar(pulseScale);
+              }
             }
           }
         }
@@ -675,6 +839,11 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       }
 
       renderer.render(scene, camera);
+      needsRenderRef.current = false;
+
+      if (animating || camMoved) {
+        scheduleNextFrame();
+      }
     };
 
     const handleVisibilityChange = () => {
@@ -683,28 +852,55 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
           cancelAnimationFrame(reqId);
           reqId = 0;
         }
-      } else if (!isDisposed && !reqId) {
-        lastAnimTime = performance.now();
-        reqId = requestAnimationFrame(animate);
+      } else if (!isDisposed && !isPausedRef.current) {
+        wakeRenderRef.current?.();
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    if (!document.hidden) {
+    if (!document.hidden && !isPausedRef.current) {
       animate();
     }
 
     return () => {
       isDisposed = true;
+      wakeRenderRef.current = null;
       if (reqId) cancelAnimationFrame(reqId);
       if (previewRafRef.current) cancelAnimationFrame(previewRafRef.current);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
+      controls.removeEventListener('start', handleControlStart);
+      controls.removeEventListener('end', handleControlEnd);
+      controls.removeEventListener('change', handleControlChange);
       controls.dispose();
       disposeObject3D(scene);
+      scene.clear();
+      scene.background = null;
+      scene.fog = null;
+      renderer.renderLists?.dispose();
       renderer.dispose();
+      // Immediately release Chromium/Android WebGL context & GPU driver buffers
+      renderer.forceContextLoss();
+      compMeshMapRef.current.clear();
+      wireMeshMapRef.current.clear();
+      motorRotorsRef.current = [];
+      pinMapRef.current.clear();
+      sceneRef.current = null;
+      rendererRef.current = null;
+      cameraRef.current = null;
+      controlsRef.current = null;
+      const win = window as unknown as { renderer?: THREE.WebGLRenderer; scene?: THREE.Scene };
+      if (win.renderer === renderer) delete win.renderer;
+      if (win.scene === scene) delete win.scene;
     };
-  }, [glassTheme, perfTier]);
+  }, [perfTier]);
+
+  // Wake render loop whenever pause/sim/orbit state changes
+  useEffect(() => {
+    if (!isPaused) {
+      wakeRenderRef.current?.();
+    }
+  }, [isPaused, isSimulating, isCinematicSpin, showHint]);
 
   // --------------------------------------------------------------------------
   // REBUILD 3D COMPONENTS & WIRES ONLY WHEN CIRCUIT STRUCTURE CHANGES
@@ -775,23 +971,26 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
     // 3. Build Pin Positions Map (reuse one geometry for all pin discs!)
     const pinMap = new Map<string, CircuitPin>();
     const pinSegs = perfTier === 'low' ? 10 : 14;
+    const sharedPinGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.12, pinSegs);
     for (const comp of components) {
       for (const p of getComponentPins(comp)) {
         pinMap.set(p.id, p);
 
         // Interactive 3D Pin Target Disc (generous touch/mouse grab radius)
-        const pinMarkerGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.12, pinSegs);
         const isWiringSource = wiringFromPin === p.id;
         const pinMarkerMat = new THREE.MeshBasicMaterial({
           color: isWiringSource ? 0xf59e0b : 0x06b6d4,
           transparent: true,
           opacity: isWiringSource ? 0.92 : 0.45,
         });
-        const marker = new THREE.Mesh(pinMarkerGeo, pinMarkerMat);
+        const marker = new THREE.Mesh(sharedPinGeo, pinMarkerMat);
         marker.position.set(p.x, 0.08, p.y);
         marker.userData = { pinId: p.id, isPin: true };
         pinMarkersGroup.add(marker);
       }
+    }
+    if (pinMarkersGroup.children.length === 0) {
+      sharedPinGeo.dispose();
     }
     pinMapRef.current = pinMap;
 
@@ -857,6 +1056,7 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
         }
       }
     }
+    wakeRenderRef.current?.();
   }, [components, wires, selectedComponentId, wiringFromPin, showHint, currentHint.fromPinId, currentHint.toPinId, blownKey, perfTier, equippedWireStyle]);
 
   // --------------------------------------------------------------------------
@@ -916,6 +1116,7 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       gridHelperRef.current = nextGrid;
       tableGroupRef.current.add(nextGrid);
     }
+    wakeRenderRef.current?.();
   }, [equippedBoardStyle]);
 
   // --------------------------------------------------------------------------
@@ -1003,37 +1204,114 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
         }
       }
     }
+    wakeRenderRef.current?.();
   }, [simulation, components, wires, perfTier]);
 
   // --------------------------------------------------------------------------
-  // CAMERA PRESETS (Perspective, Isometric, Top-Down)
+  // DYNAMIC BOUNDING-BOX CAMERA FIT (Perspective, Isometric, Top-Down)
+  // Accounts for BOTH vertical FOV and narrow portrait horizontal FOV!
   // --------------------------------------------------------------------------
+  const fitCameraToCircuit = useCallback(
+    (preset: 'perspective' | 'isometric' | 'top' = 'perspective', compsOverride?: CircuitComponent[]) => {
+      const camera = cameraRef.current;
+      const controls = controlsRef.current;
+      if (!camera || !controls) return;
+
+      const list = compsOverride ?? components;
+      const box = new THREE.Box3();
+      const compsGroup = componentsGroupRef.current;
+
+      if (compsGroup && compsGroup.children.length > 0 && !compsOverride) {
+        box.setFromObject(compsGroup);
+      }
+
+      if (box.isEmpty()) {
+        if (list.length > 0) {
+          for (const c of list) {
+            box.expandByPoint(new THREE.Vector3(c.x - 1.4, 0, c.y - 1.2));
+            box.expandByPoint(new THREE.Vector3(c.x + 1.4, 2.2, c.y + 1.2));
+            for (const p of getComponentPins(c)) {
+              box.expandByPoint(new THREE.Vector3(p.x - 0.6, 0, p.y - 0.6));
+              box.expandByPoint(new THREE.Vector3(p.x + 0.6, 1.2, p.y + 0.6));
+            }
+          }
+        } else {
+          box.set(new THREE.Vector3(-6, 0, -4), new THREE.Vector3(6, 2, 4));
+        }
+      } else {
+        // Add generous margin for pins, jumper wires & arched curves
+        box.expandByVector(new THREE.Vector3(1.1, 0.6, 1.1));
+      }
+
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      size.x = Math.max(size.x, 4.5);
+      size.y = Math.max(size.y, 1.6);
+      size.z = Math.max(size.z, 3.5);
+
+      const viewDir =
+        preset === 'isometric'
+          ? new THREE.Vector3(0.7, 0.82, 0.7).normalize()
+          : preset === 'top'
+          ? new THREE.Vector3(0, 1, 0.01).normalize()
+          : new THREE.Vector3(0, 0.72, 0.92).normalize();
+
+      const worldUp = new THREE.Vector3(0, 1, 0);
+      const right = new THREE.Vector3().crossVectors(worldUp, viewDir);
+      if (right.lengthSq() < 1e-4) {
+        right.set(1, 0, 0);
+      } else {
+        right.normalize();
+      }
+      const up = new THREE.Vector3().crossVectors(viewDir, right).normalize();
+
+      const halfW = 0.5 * (Math.abs(right.x) * size.x + Math.abs(right.y) * size.y + Math.abs(right.z) * size.z);
+      const halfH = 0.5 * (Math.abs(up.x) * size.x + Math.abs(up.y) * size.y + Math.abs(up.z) * size.z);
+      const halfD = 0.5 * (Math.abs(viewDir.x) * size.x + Math.abs(viewDir.y) * size.y + Math.abs(viewDir.z) * size.z);
+
+      const vFov = THREE.MathUtils.degToRad(camera.fov);
+      const aspect = Math.max(0.3, camera.aspect || 1);
+      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+      const isPortrait = aspect < 0.85;
+
+      const distForHeight = halfH / Math.tan(vFov / 2);
+      const distForWidth = halfW / Math.tan(hFov / 2);
+      const padFactor = isPortrait ? 1.42 : 1.3;
+
+      const rawDist = Math.max(distForHeight, distForWidth) * padFactor + halfD;
+      const distance = THREE.MathUtils.clamp(rawDist, controls.minDistance + 2, controls.maxDistance - 10);
+
+      // On portrait phones, bias target slightly right & down so the circuit sits clearly
+      // in the unobstructed center-left area above bottom cards/nav and left of the right toolbar.
+      const target = center.clone();
+      if (isPortrait) {
+        target.addScaledVector(right, halfW * 0.14);
+        target.addScaledVector(up, -halfH * 0.12);
+      }
+
+      controls.target.copy(target);
+      camera.position.copy(target).addScaledVector(viewDir, distance);
+      controls.update();
+    },
+    [components]
+  );
+
+  // Fit 3D camera automatically once the initial circuit meshes are built
+  useEffect(() => {
+    if (hasInitialCameraFitRef.current) return;
+    if (components.length === 0) return;
+    if (!cameraRef.current || !controlsRef.current) return;
+    hasInitialCameraFitRef.current = true;
+    fitCameraToCircuit('perspective', components);
+  }, [components, fitCameraToCircuit]);
+
   const setCameraView = useCallback((preset: 'perspective' | 'isometric' | 'top') => {
     if (!cameraRef.current || !controlsRef.current) return;
-    const camera = cameraRef.current;
-    const controls = controlsRef.current;
     setCameraPreset(preset);
     soundFX.playClick(1.2);
     NativeBridge.haptic('light');
-
-    // Calculate center of components
-    let cx = 0;
-    let cz = 0;
-    if (components.length > 0) {
-      cx = components.reduce((acc, c) => acc + c.x, 0) / components.length;
-      cz = components.reduce((acc, c) => acc + c.y, 0) / components.length;
-    }
-    controls.target.set(cx, 0, cz);
-
-    if (preset === 'perspective') {
-      camera.position.set(cx, 14, cz + 16);
-    } else if (preset === 'isometric') {
-      camera.position.set(cx + 15, 18, cz + 15);
-    } else if (preset === 'top') {
-      camera.position.set(cx, 24, cz + 0.1);
-    }
-    controls.update();
-  }, [components]);
+    fitCameraToCircuit(preset);
+  }, [fitCameraToCircuit]);
 
   useEffect(() => {
     if (resetCameraTrigger > 0) {
@@ -1052,6 +1330,7 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       group.remove(ch);
       disposeObject3D(ch);
     }
+    wakeRenderRef.current?.();
   }, []);
 
   const findNearestPin = useCallback(

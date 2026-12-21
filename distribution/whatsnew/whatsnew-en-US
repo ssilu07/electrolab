@@ -1,5 +1,7 @@
-⚡ ElectroLab v1.0.16 — Faster 3D Lab & Complete Add-On Pack!
-• Major 3D performance boost for budget & mid-range Android devices (smoother FPS, lower GPU/memory usage, faster touch & switch response)
-• Cleaner Pro upgrade screen with live Google Play pricing
-• New one-time Complete Lab Add-On Pack: 2,000 bonus Sparks, Logic Gates & ICs, Power & Sensors DIY pack, and multi-page PDF Lab Report & BOM export
-• Expanded Sparks Store themes, wire skins & utility perks
+ElectroLab v1.0.17 — Smoother Controls, Cleaner Mobile UI & Faster Startup!
+• Faster cold launch (~30% quicker) & lower memory usage
+• Smart 2D & 3D auto-fit camera — full circuit always visible without toolbar overlap
+• Accurate tutorial hand/arrow alignment on 3D pins
+• Proper Android Back button support for closing modals
+• Cleaner Top Bar (Sparks never clip) & non-overlapping toast placement
+• Refined Pro upgrade screen & optional Russian language in Settings

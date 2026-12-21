@@ -111,6 +111,10 @@ export const BILLING_CONFIG = {
   DEFAULT_LIFETIME_PRICE: isIndianRegion() ? '₹99' : '$9.99',
   ORIGINAL_LIFETIME_PRICE: isIndianRegion() ? '₹499' : '$19.99',
   CURRENCY_SYMBOL: isIndianRegion() ? '₹' : '$',
+  DEFAULT_SUB_DESCRIPTION:
+    'Remove all ads and unlock all advanced circuits, 3D puzzles, oscilloscope tools, and DIY experiments. Cancel anytime.',
+  DEFAULT_LIFETIME_DESCRIPTION:
+    'One-time payment to remove all ads and permanently unlock all advanced circuits, 3D puzzles, and DIY experiments.',
 };
 
 class BillingService {
@@ -118,6 +122,8 @@ class BillingService {
   private isInitialized: boolean = false;
   private cachedPrice: string = BILLING_CONFIG.DEFAULT_SUB_PRICE;
   private cachedLifetimePrice: string = BILLING_CONFIG.DEFAULT_LIFETIME_PRICE;
+  private cachedSubDescription: string = BILLING_CONFIG.DEFAULT_SUB_DESCRIPTION;
+  private cachedLifetimeDescription: string = BILLING_CONFIG.DEFAULT_LIFETIME_DESCRIPTION;
   private ownedAddonsSet: Set<string> = new Set();
   private listeners: ((isPro: boolean) => void)[] = [];
   private addonListeners: (() => void)[] = [];
@@ -261,6 +267,16 @@ class BillingService {
 
   public get lifetimePriceDisplay(): string {
     return this.cachedLifetimePrice;
+  }
+
+  public get subDescriptionDisplay(): string {
+    const trimmed = this.cachedSubDescription?.trim();
+    return trimmed ? trimmed : BILLING_CONFIG.DEFAULT_SUB_DESCRIPTION;
+  }
+
+  public get lifetimeDescriptionDisplay(): string {
+    const trimmed = this.cachedLifetimeDescription?.trim();
+    return trimmed ? trimmed : BILLING_CONFIG.DEFAULT_LIFETIME_DESCRIPTION;
   }
 
   public get originalPriceDisplay(): string {
@@ -461,6 +477,11 @@ class BillingService {
         if (details.success && details.formattedPrice) {
           this.cachedPrice = `${details.formattedPrice}/month`;
         }
+        if (details.success && typeof details.description === 'string' && details.description.trim().length > 0) {
+          this.cachedSubDescription = details.description.trim();
+        } else {
+          this.cachedSubDescription = BILLING_CONFIG.DEFAULT_SUB_DESCRIPTION;
+        }
 
         const lifetimeDetails = await NativeGoogleBilling.getProductDetails({
           productId: BILLING_CONFIG.LIFETIME_ID,
@@ -468,6 +489,15 @@ class BillingService {
         });
         if (lifetimeDetails.success && lifetimeDetails.formattedPrice) {
           this.cachedLifetimePrice = lifetimeDetails.formattedPrice;
+        }
+        if (
+          lifetimeDetails.success &&
+          typeof lifetimeDetails.description === 'string' &&
+          lifetimeDetails.description.trim().length > 0
+        ) {
+          this.cachedLifetimeDescription = lifetimeDetails.description.trim();
+        } else {
+          this.cachedLifetimeDescription = BILLING_CONFIG.DEFAULT_LIFETIME_DESCRIPTION;
         }
 
         return this.cachedPrice;

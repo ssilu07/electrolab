@@ -5,15 +5,24 @@ import { AlertCircle, CheckCircle, Info, Zap, X } from 'lucide-react';
 interface ToastProps {
   toasts: ToastNotification[];
   onDismiss: (id: string) => void;
+  hasBottomActionBar?: boolean;
 }
 
-export const ToastContainer: React.FC<ToastProps> = ({ toasts, onDismiss }) => {
+export const ToastContainer: React.FC<ToastProps> = ({
+  toasts,
+  onDismiss,
+  hasBottomActionBar = false,
+}) => {
   if (toasts.length === 0) return null;
 
   return (
     <div
-      style={{ top: 'calc(max(6px, env(safe-area-inset-top, 0px)) + 54px)' }}
-      className="fixed right-3 sm:right-4 z-50 flex flex-col gap-2.5 max-w-sm pointer-events-none"
+      style={{
+        bottom: hasBottomActionBar
+          ? 'calc(var(--ad-banner-height, 0px) + max(164px, env(safe-area-inset-bottom, 0px) + 154px))'
+          : 'calc(var(--ad-banner-height, 0px) + 96px)',
+      }}
+      className="fixed z-50 flex flex-col gap-1.5 sm:gap-2.5 pointer-events-none left-1/2 -translate-x-1/2 w-[calc(100vw-24px)] max-w-[340px] sm:!bottom-auto sm:top-[62px] sm:left-auto sm:right-4 sm:translate-x-0 sm:w-auto sm:max-w-sm"
     >
       {toasts.map((toast) => {
         let borderColor = 'game-card-cyan';
@@ -37,19 +46,19 @@ export const ToastContainer: React.FC<ToastProps> = ({ toasts, onDismiss }) => {
         return (
           <div
             key={toast.id}
-            className={`pointer-events-auto game-card flex items-start gap-3 p-3.5 rounded-2xl ${borderColor} animate-in slide-in-from-right duration-200`}
+            className={`pointer-events-auto game-card flex items-start gap-2 sm:gap-3 px-2.5 py-2 sm:p-3.5 rounded-xl sm:rounded-2xl ${borderColor} animate-in slide-in-from-bottom-2 sm:slide-in-from-right duration-200`}
           >
-            <Icon className={`w-5 h-5 shrink-0 ${iconColor} mt-0.5`} />
-            <div className="flex-1 flex flex-col">
-              <span className="font-display text-xs font-bold text-white tracking-wider uppercase">{toast.title}</span>
-              <p className="text-[11px] text-slate-200 leading-snug mt-0.5">{toast.message}</p>
+            <Icon className={`w-4 h-4 sm:w-5 sm:h-5 shrink-0 ${iconColor} mt-0.5`} />
+            <div className="flex-1 min-w-0 flex flex-col">
+              <span className="font-display text-[11px] sm:text-xs font-bold text-white tracking-wider uppercase truncate">{toast.title}</span>
+              <p className="text-[11px] text-slate-200 leading-tight sm:leading-snug mt-0.5 line-clamp-2">{toast.message}</p>
               {toast.action && (
                 <button
                   onClick={() => {
                     toast.action?.onClick();
                     onDismiss(toast.id);
                   }}
-                  className="mt-2 self-start game-btn game-btn-cyan px-3 py-1 rounded-lg border-b-[3px] text-[11px] font-bold"
+                  className="mt-1.5 sm:mt-2 self-start game-btn game-btn-cyan px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-lg border-b-[3px] text-[10px] sm:text-[11px] font-bold"
                 >
                   {toast.action.label}
                 </button>
@@ -57,7 +66,8 @@ export const ToastContainer: React.FC<ToastProps> = ({ toasts, onDismiss }) => {
             </div>
             <button
               onClick={() => onDismiss(toast.id)}
-              className="p-1 hover:bg-white/10 rounded-lg text-slate-400 hover:text-white transition"
+              aria-label="Dismiss notification"
+              className="p-0.5 sm:p-1 hover:bg-white/10 rounded-lg text-slate-400 hover:text-white transition shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>

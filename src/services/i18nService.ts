@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { soundFX } from '../audio/SoundFX';
 import { NativeBridge } from '../utils/nativeBridge';
 
-export type Language = 'en' | 'hi';
+export type Language = 'en' | 'hi' | 'ru';
 
 export interface Translations {
   // Navigation Bar
@@ -18,6 +18,7 @@ export interface Translations {
   appLanguage: string;
   langEnglish: string;
   langHindi: string;
+  langRussian: string;
   overloadPhysics: string;
   overloadDesc: string;
   audioFx: string;
@@ -163,6 +164,7 @@ const TRANSLATIONS: Record<Language, Translations> = {
     appLanguage: 'App Language',
     langEnglish: 'English (Default)',
     langHindi: 'हिन्दी (Hindi)',
+    langRussian: 'Русский (Russian)',
     overloadPhysics: 'Overload Physics',
     overloadDesc: 'Blow components if voltage/current exceeds limits',
     audioFx: 'Acoustic Audio FX',
@@ -306,6 +308,7 @@ const TRANSLATIONS: Record<Language, Translations> = {
     appLanguage: 'ऐप की भाषा (Language)',
     langEnglish: 'English',
     langHindi: 'हिन्दी (Hindi)',
+    langRussian: 'Русский',
     overloadPhysics: 'ओवरलोड फिजिक्स',
     overloadDesc: 'सीमा से अधिक करंट/वोल्टेज पर कॉम्पोनेंट का ब्लास्ट होना',
     audioFx: 'साउंड इफेक्ट्स',
@@ -434,6 +437,150 @@ const TRANSLATIONS: Record<Language, Translations> = {
     drawerClearSearch: 'रीसेट',
     partsAndIcs: 'पार्ट्स और IC',
   },
+
+  ru: {
+    // Navigation Bar
+    navCircuit: 'Схема',
+    navInstruments: 'Приборы',
+    nav3dLab: '3D Лаб',
+    navPuzzles: 'Задачи',
+    navRealLab: 'Практика',
+    hotBadge: 'ХИТ',
+
+    // Header & Settings
+    labSettings: 'Настройки лаборатории',
+    appLanguage: 'Язык приложения',
+    langEnglish: 'English',
+    langHindi: 'हिन्दी',
+    langRussian: 'Русский',
+    overloadPhysics: 'Физика перегрузок',
+    overloadDesc: 'Сгорание деталей при превышении тока или напряжения',
+    audioFx: 'Звуковые эффекты',
+    audioFxDesc: 'Щелчки реле, зуммеры и переключатели',
+    dailyReminders: 'Ежедневные напоминания',
+    dailyRemindersDesc: '1 новая задача каждый день в 19:30',
+    testNotif: 'Тестовое уведомление',
+    testNotifSending: 'Отправка (через 4 с)...',
+    visualTheme: 'Тема оформления',
+    clearBoard: 'Очистить',
+    snapshot: 'Снимок',
+    ratePlay: 'Оценить в Google Play',
+    privacyPolicy: 'Конфиденциальность',
+    simulate: 'Пуск',
+    simulating: 'Идёт',
+    proPass: 'PRO ДОСТУП',
+    getPro: 'ВЗЯТЬ PRO',
+    proDetails: 'Детали',
+    freeTier: 'FREE',
+    circuitLoaded: 'Схема загружена',
+    boardCleared: 'Поле очищено',
+    snapshotSaved: 'Снимок сохранён',
+
+    // Real Lab Modal
+    realLabTitle: 'Практика',
+    realLabSubtitle: 'Реальные проекты: умный дом, гирлянды и охранные сигнализации!',
+    realLabBadge: 'РЕАЛЬНЫЕ ПРОЕКТЫ',
+    catAll: 'Все проекты',
+    catHome: 'Умный дом',
+    catFestive: 'Подсветка',
+    catSecurity: 'Сигнализации',
+    catGadgets: 'DIY Гаджеты',
+    searchPlaceholder: 'Поиск: фонарь, гирлянда, сигнализация...',
+    noExperimentsFound: 'Проекты не найдены. Измените запрос.',
+    runSimulation: 'Запустить',
+    viewIn3D: '3D Лаб',
+    diyCost: 'Оц. цена',
+    viralTagline: '⚡ Интерактивная симуляция схем и физики в реальном времени',
+    experimentsReady: 'готовых DIY-проектов',
+
+    // Real Environment Widget
+    envTestTitle: 'Тест окружения',
+    dayNightSliderDesc: 'Сдвиньте ползунок к Ночи — уличный фонарь включится!',
+    nightStatus: '🌙 Ночь (лампа ВКЛ)',
+    dayStatus: '☀️ День (лампа ВЫКЛ)',
+    twilightStatus: '🌆 Сумерки',
+    nightLabel: 'Ночь (0%)',
+    dayLabel: 'День (100%)',
+    waterEmpty: 'Пусто (0%)',
+    waterOverflow: '⚠️ ПЕРЕЛИВ (ТРЕВОГА!)',
+    waterLevel: 'Вода',
+    waterDesc: 'Заполните бак выше 80% — при касании щупов сработает сигнал!',
+    laserTripwireDesc: 'Лазерный луч активен. Нажмите ниже, чтобы прервать луч:',
+    cutLaserBtn: 'Прервать лазер (Тревога!)',
+    laserLatchedNote: '⚡ Реле самоблокируется и держит сирену включённой!',
+    touchSensorDesc: 'Удерживайте палец на сенсоре, чтобы замкнуть цепь и зажечь лампу:',
+    touchHolding: '✨ КАСАНИЕ (ЦЕПЬ ЗАМКНУТА!)',
+    touchPrompt: 'УДЕРЖИВАЙТЕ ПАЛЕЦ НА СЕНСОРЕ',
+    liveAudioSync: 'Живой звук',
+
+    // Story Mode & Real-World Cutaway
+    storyFlowBtn: '⚡ Как это работает (3 шага)',
+    realCutawayBtn: '🔬 Схема в разрезе',
+    waterTankCutaway: 'Бак на крыше в разрезе',
+    diyChallengeBtn: '🧩 Собери сам',
+    storyModeTitle: 'Как эта схема работает в жизни',
+    storyModeSubtitle: 'Наглядный разбор в 3 шага для новичков',
+    stepWord: 'Шаг',
+    analogyTitle: '💡 Простая аналогия',
+    scienceTitle: '🔬 Физика и электроника',
+    iUnderstoodBtn: '🎉 Всё понятно!',
+    nextStepBtn: 'Далее ➔',
+    prevStepBtn: 'Назад',
+    quickFillBtn: '💧 Наполнить (95%)',
+    drainTankBtn: '🧹 Слить (10%)',
+    startMotor: '⚡ Включить насос',
+    stopMotor: '🛑 Выключить насос',
+    motorRunning: 'НАСОС РАБОТАЕТ: подача воды на крышу...',
+    motorOff: 'Насос выключен (Ожидание)',
+    overflowAlertUrgent: '🚨 БАК ПОЛОН! ВЫКЛЮЧИТЕ НАСОС!',
+    tankTelemetryTitle: 'Телеметрия в реальном времени',
+    probeConduction: 'Проводимость воды',
+    transistorState: 'Транзисторный ключ',
+    buzzerTelemetry: 'Пьезо-сирена',
+    activeStatus: 'АКТИВНО / ВКЛ',
+    idleStatus: 'ПАУЗА / ВЫКЛ',
+    openCircuit: 'РАЗРЫВ ЦЕПИ (тока нет)',
+    conductive: 'ПРОВОДИТ (ток идёт!)',
+
+    // Real-life cutaways for all 9 experiments
+    staircaseTitle: 'Проходные выключатели (лестница)',
+    groundFloorSwitch: 'Выключатель 1-го этажа',
+    firstFloorSwitch: 'Выключатель 2-го этажа',
+    flipDownstairs: 'Щёлкнуть внизу',
+    flipUpstairs: 'Щёлкнуть наверху',
+    staircaseLampGlow: 'Лампа на лестнице',
+    policeLightbar: 'Мигалка и сирена спецмашины',
+    policeRedStrobe: 'КРАСНЫЙ',
+    policeBlueStrobe: 'СИНИЙ',
+    policeDualSiren: 'Двойная сирена 115 дБ',
+    togglePoliceSiren: 'Вкл/Выкл сирену',
+    laserCorridorTitle: 'Лазерный периметр охраны',
+    laserEmitter: 'Лазерный диод',
+    laserDetector: 'Фоторезистор (LDR)',
+    walkIntruder: 'Нарушитель / Прервать луч',
+    resetRelay: 'Сброс реле и тревоги',
+    relayLatched: '🚨 ТРЕВОГА (РЕЛЕ ЗАЩЁЛКНУТО)',
+    relayArmed: 'ПОД ОХРАНОЙ',
+    diwaliChaserTitle: 'Бегущая светодиодная гирлянда',
+    diwaliSpeed: 'Скорость огней',
+    diwaliSparkle: 'Вспышка ✨',
+    fireflyJarTitle: 'Светлячок в стеклянной банке',
+    capacitorChargeLevel: 'Заряд конденсатора 100 мкФ',
+    chargeCapacitor: '⚡ Зарядить конденсатор',
+    dischargeFade: '🍃 Плавное затухание',
+    carChargerTitle: 'Автозарядка 12 В → 5 В USB',
+    carBattery12V: 'Аккумулятор авто 12 В',
+    usbOutput5V: 'USB-выход 5,0 В',
+    phoneChargingFast: '⚡ Быстрая зарядка смартфона',
+    touchSwitchTitle: 'Ёмкостная сенсорная панель',
+    touchGoldPins: 'Коснитесь контактов',
+    ambientHaloLamp: 'Кольцевая подсветка',
+
+    drawerSearchPlaceholder: 'Поиск: 555, светодиод, резистор...',
+    drawerNoMatch: 'Детали не найдены',
+    drawerClearSearch: 'Сброс',
+    partsAndIcs: 'Детали и ИС',
+  },
 };
 
 const STORAGE_KEY = 'electrolab_language';
@@ -445,10 +592,9 @@ class I18nManager {
   constructor() {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved === 'en' || saved === 'hi') {
+      if (saved === 'en' || saved === 'hi' || saved === 'ru') {
         this.currentLang = saved;
       } else {
-        // Default is English for Tier 1 international audiences
         this.currentLang = 'en';
       }
     } catch {

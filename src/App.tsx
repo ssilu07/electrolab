@@ -120,19 +120,74 @@ const CyberGlassLoader: React.FC<{ label?: string; overlay?: boolean }> = ({
   </div>
 );
 
-function getResponsiveCamera(isTutorial = false): { pan: { x: number; y: number }; zoom: number } {
+function getResponsiveCamera(
+  isTutorial = false,
+  comps?: CircuitComponent[],
+  gridSize: number = 24
+): { pan: { x: number; y: number }; zoom: number } {
   const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const h = typeof window !== 'undefined' ? window.innerHeight : 800;
   const isMobile = w < 640;
+
+  const leftPad = isMobile ? 20 : 40;
+  const rightPad = isMobile ? 68 : 84;
+  const topPad = isMobile ? 110 : 90;
+  const bottomPad = isMobile ? (isTutorial ? 220 : 270) : 180;
+
+  const availW = Math.max(120, w - leftPad - rightPad);
+  const availH = Math.max(120, h - topPad - bottomPad);
+  const safeCenterX = leftPad + availW / 2;
+  const safeCenterY = topPad + availH / 2;
+
+  if (comps && comps.length > 0) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    for (const c of comps) {
+      const cx = c.x * gridSize;
+      const cy = c.y * gridSize;
+      minX = Math.min(minX, cx - 44);
+      maxX = Math.max(maxX, cx + 44);
+      minY = Math.min(minY, cy - 36);
+      maxY = Math.max(maxY, cy + 36);
+      for (const p of getComponentPins(c)) {
+        const px = p.x * gridSize;
+        const py = p.y * gridSize;
+        minX = Math.min(minX, px - 22);
+        maxX = Math.max(maxX, px + 22);
+        minY = Math.min(minY, py - 22);
+        maxY = Math.max(maxY, py + 22);
+      }
+    }
+
+    const bboxW = Math.max(120, maxX - minX);
+    const bboxH = Math.max(96, maxY - minY);
+    const bboxCenterX = (minX + maxX) / 2;
+    const bboxCenterY = (minY + maxY) / 2;
+
+    const maxZoom = isMobile ? (isTutorial ? 1.05 : 1.0) : isTutorial ? 1.25 : 1.18;
+    const fitZoom = Math.max(0.42, Math.min(maxZoom, Math.min(availW / bboxW, availH / bboxH)));
+
+    return {
+      zoom: Number(fitZoom.toFixed(3)),
+      pan: {
+        x: Math.round(safeCenterX - bboxCenterX * fitZoom),
+        y: Math.round(safeCenterY - bboxCenterY * fitZoom),
+      },
+    };
+  }
+
   if (isTutorial) {
     return {
-      zoom: isMobile ? 0.92 : 1.2,
-      pan: { x: Math.round(w / 2), y: Math.round(h / 2 - (isMobile ? 20 : 10)) },
+      zoom: isMobile ? 0.85 : 1.2,
+      pan: { x: Math.round(safeCenterX), y: Math.round(safeCenterY) },
     };
   }
   return {
-    zoom: isMobile ? 0.62 : 1.02,
-    pan: { x: Math.round(w / 2 - (isMobile ? 6 : 16)), y: Math.round(h / 2 - (isMobile ? 148 : 110)) },
+    zoom: isMobile ? 0.56 : 1.02,
+    pan: { x: Math.round(safeCenterX), y: Math.round(safeCenterY) },
   };
 }
 
@@ -212,6 +267,7 @@ export function App() {
   const [showRatingModal, setShowRatingModal] = useState<boolean>(false);
   const [showSparksShopModal, setShowSparksShopModal] = useState<boolean>(false);
   const [showLabReportModal, setShowLabReportModal] = useState<boolean>(false);
+  const [showSettingsDrawer, setShowSettingsDrawer] = useState<boolean>(false);
   const [activeExperimentTitle, setActiveExperimentTitle] = useState<string | null>(null);
   const live3dSnapshotRef = useRef<(() => string | null) | null>(null);
   const [tutorialActive, setTutorialActive] = useState<boolean>(() => shouldRunInitialTutorial());
@@ -341,6 +397,13 @@ export function App() {
   const lastUiSimSyncRef = useRef<number>(0);
   const prevBlownRef = useRef<Set<string>>(new Set());
   const prevShortCircuitRef = useRef<boolean>(false);
+  const pin3DProjectorRef = useRef<((pinId: string) => { x: number; y: number } | null) | null>(null);
+  const handleRegister3DPinProjector = useCallback(
+    (fn: ((pinId: string) => { x: number; y: number } | null) | null) => {
+      pin3DProjectorRef.current = fn;
+    },
+    []
+  );
 
   // Toast dispatch helper
   const addToast = useCallback(
@@ -348,13 +411,14 @@ export function App() {
       type: ToastNotification['type'],
       title: string,
       message: string,
-      action?: { label: string; onClick: () => void }
+      action?: { label: string; onClick: () => void },
+      durationMs?: number
     ) => {
       const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       setToasts((prev) => [...prev.slice(-4), { id, type, title, message, timestamp: Date.now(), action }]);
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, action ? 9000 : 4500);
+      }, durationMs ?? (action ? 9000 : 4500));
     },
     []
   );
@@ -369,6 +433,7 @@ export function App() {
     NativeBridge.init();
 
     const unregisterBack = NativeBridge.registerBackButton(() => {
+      // 1. Active modal/drawer open -> close that modal/drawer first
       if (showLabReportModal) {
         setShowLabReportModal(false);
         return true;
@@ -385,6 +450,14 @@ export function App() {
         setShowRealLabModal(false);
         return true;
       }
+      if (showSparksShopModal) {
+        setShowSparksShopModal(false);
+        return true;
+      }
+      if (showSettingsDrawer) {
+        setShowSettingsDrawer(false);
+        return true;
+      }
       if (showPrivacyModal) {
         setShowPrivacyModal(false);
         return true;
@@ -397,6 +470,7 @@ export function App() {
         setShowRatingModal(false);
         return true;
       }
+      // 2. Active component selected / active wiring mode -> clear selection/wiring
       if (selectedComponentId) {
         setSelectedComponentId(null);
         return true;
@@ -405,6 +479,7 @@ export function App() {
         setWiringFromPinId(null);
         return true;
       }
+      // 3. Main screen -> double-back-to-exit
       const now = Date.now();
       if (lastBackPressRef.current && now - lastBackPressRef.current < 2000) {
         return false; // allow exit
@@ -418,21 +493,53 @@ export function App() {
     return () => {
       unregisterBack();
     };
-  }, [showLabReportModal, showShareModal, showPresetsModal, showPrivacyModal, showProModal, showRatingModal, selectedComponentId, wiringFromPinId, addToast]);
+  }, [
+    showLabReportModal,
+    showShareModal,
+    showPresetsModal,
+    showRealLabModal,
+    showSparksShopModal,
+    showSettingsDrawer,
+    showPrivacyModal,
+    showProModal,
+    showRatingModal,
+    selectedComponentId,
+    wiringFromPinId,
+    addToast,
+  ]);
 
   // 1. Google Play Billing check & Auto-revocation on Refund + AdMob Init
   useEffect(() => {
-    billingService.init().then((proActive) => {
-      setIsPro(proActive);
-      if (proActive) {
-        addToast('info', 'ElectroLab Pro Active', 'Verified via Google Play. All features unlocked.');
-        adService.removeBanner().catch(() => {});
-      } else {
-        adService.init().then(() => {
-          adService.showBanner().catch(() => {});
-        });
+    // 1. Google Play Billing check & Auto-revocation on Refund + AdMob Init
+    // Deferred behind first paint so cold launch stays responsive on Android WebView
+    const scheduleIdle = (fn: () => void, fallbackMs: number): (() => void) => {
+      const win = window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      };
+      if (typeof win.requestIdleCallback === 'function') {
+        const id = win.requestIdleCallback(fn, { timeout: fallbackMs });
+        return () => win.cancelIdleCallback?.(id);
       }
-    });
+      const timer = window.setTimeout(fn, fallbackMs);
+      return () => window.clearTimeout(timer);
+    };
+
+    let hasCompletedInit = false;
+    const cancelDeferredStartup = scheduleIdle(() => {
+      billingService.init().then((proActive) => {
+        hasCompletedInit = true;
+        setIsPro(proActive);
+        if (proActive) {
+          addToast('info', 'ElectroLab Pro Active', 'Verified via Google Play. All features unlocked.');
+          adService.removeBanner().catch(() => {});
+        } else {
+          adService.init().then(() => {
+            adService.showBanner().catch(() => {});
+          });
+        }
+      });
+    }, 800);
 
     const unsubBanner = adService.onBannerHeightChange(({ safeOffset }) => {
       setBannerSafeOffset(safeOffset);
@@ -445,7 +552,7 @@ export function App() {
       setHasPdfPack(billingService.hasPdfPack());
       if (proActive) {
         adService.removeBanner().catch(() => {});
-      } else {
+      } else if (hasCompletedInit) {
         adService.showBanner().catch(() => {});
       }
     });
@@ -455,6 +562,7 @@ export function App() {
       setHasPdfPack(billingService.hasPdfPack());
     });
     return () => {
+      cancelDeferredStartup();
       unsubBanner();
       unsub();
       unsubEntitlement();
@@ -466,6 +574,7 @@ export function App() {
     showShareModal ||
     showPresetsModal ||
     showRealLabModal ||
+    showSparksShopModal ||
     showPrivacyModal ||
     showProModal ||
     showRatingModal ||
@@ -473,29 +582,34 @@ export function App() {
 
   useEffect(() => {
     adService.setOverlayOpen('app_modal', hasOverlayModal).catch(() => {});
+    if (hasOverlayModal) {
+      setToasts([]);
+    }
   }, [hasOverlayModal]);
 
   // 1b. Google Play Store In-App Updates & Live Direct Connection
   useEffect(() => {
-    playStoreService.checkForUpdate().then((updateInfo) => {
-      if (updateInfo.updateAvailable) {
-        addToast(
-          'info',
-          'Play Store Update Available',
-          `A new version of ElectroLab (v${updateInfo.availableVersionCode}) is ready on Google Play.`,
-          {
-            label: 'Update Now',
-            onClick: () => {
-              if (updateInfo.immediateUpdateAllowed) {
-                playStoreService.startImmediateUpdate();
-              } else {
-                playStoreService.startFlexibleUpdate();
-              }
-            },
-          }
-        );
-      }
-    });
+    const updateTimer = window.setTimeout(() => {
+      playStoreService.checkForUpdate().then((updateInfo) => {
+        if (updateInfo.updateAvailable) {
+          addToast(
+            'info',
+            'Play Store Update Available',
+            `A new version of ElectroLab (v${updateInfo.availableVersionCode}) is ready on Google Play.`,
+            {
+              label: 'Update Now',
+              onClick: () => {
+                if (updateInfo.immediateUpdateAllowed) {
+                  playStoreService.startImmediateUpdate();
+                } else {
+                  playStoreService.startFlexibleUpdate();
+                }
+              },
+            }
+          );
+        }
+      });
+    }, 1500);
 
     const unsubDownload = playStoreService.onDownloadComplete(() => {
       addToast(
@@ -510,13 +624,17 @@ export function App() {
     });
 
     return () => {
+      window.clearTimeout(updateTimer);
       unsubDownload();
     };
   }, [addToast]);
 
   // 1c. Daily Reminders & Local Notifications (Automatic 7:30 PM retention scheduler)
+  // Deferred slightly behind first paint to reduce cold launch frame drops
   useEffect(() => {
-    notificationService.init();
+    const notifTimer = window.setTimeout(() => {
+      notificationService.init();
+    }, 1000);
 
     const unsubAction = notificationService.onAction((payload) => {
       try {
@@ -572,6 +690,7 @@ export function App() {
     });
 
     return () => {
+      window.clearTimeout(notifTimer);
       unsubAction();
     };
   }, [addToast]);
@@ -596,7 +715,7 @@ export function App() {
     if (shouldRunInitialTutorial()) {
       setComponents(TUTORIAL_CIRCUIT.components);
       setWires(TUTORIAL_CIRCUIT.wires);
-      const cam = getResponsiveCamera(true);
+      const cam = getResponsiveCamera(true, TUTORIAL_CIRCUIT.components, gridSize);
       setPan(cam.pan);
       setZoom(cam.zoom);
       hasRestoredInitialRef.current = true;
@@ -610,6 +729,9 @@ export function App() {
         if (Array.isArray(parsed.components) && Array.isArray(parsed.wires)) {
           setComponents(parsed.components);
           setWires(parsed.wires);
+          const cam = getResponsiveCamera(false, parsed.components, gridSize);
+          setPan(cam.pan);
+          setZoom(cam.zoom);
           if (parsed.viewMode === '3d' || parsed.viewMode === 'workbench' || parsed.viewMode === 'schematic') {
             setViewMode(parsed.viewMode);
             setActiveScreen(parsed.viewMode === '3d' ? '3d' : 'circuit');
@@ -623,6 +745,9 @@ export function App() {
     const defaultPreset = PRESET_CIRCUITS[0];
     setComponents(defaultPreset.components);
     setWires(defaultPreset.wires);
+    const defaultCam = getResponsiveCamera(false, defaultPreset.components, gridSize);
+    setPan(defaultCam.pan);
+    setZoom(defaultCam.zoom);
     hasRestoredInitialRef.current = true;
   }, [addToast]);
 
@@ -663,7 +788,7 @@ export function App() {
     solverRef.current.reset();
     particleSystemRef.current.clear();
     prevBlownRef.current.clear();
-    const cam = getResponsiveCamera(true);
+    const cam = getResponsiveCamera(true, TUTORIAL_CIRCUIT.components, gridSize);
     setPan(cam.pan);
     setZoom(cam.zoom);
     setIsSimulating(true);
@@ -693,7 +818,7 @@ export function App() {
     setWiringFromPinId(null);
     solverRef.current.reset();
     particleSystemRef.current.clear();
-    const cam = getResponsiveCamera(false);
+    const cam = getResponsiveCamera(false, defaultPreset.components, gridSize);
     setPan(cam.pan);
     setZoom(cam.zoom);
   }, []);
@@ -709,7 +834,7 @@ export function App() {
         setWiringFromPinId(null);
         solverRef.current.reset();
         particleSystemRef.current.clear();
-        addToast('info', lvl.title, lvl.targetGoal);
+        addToast('info', lvl.title, lvl.targetGoal, undefined, 2500);
       }
     }
   }, [gameMode, currentLevelIndex, addToast]);
@@ -777,6 +902,9 @@ export function App() {
     if (screen === 'circuit') {
       setViewMode('workbench');
       setGameMode('sandbox');
+      const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize);
+      setPan(cam.pan);
+      setZoom(cam.zoom);
     } else if (screen === '3d') {
       setViewMode('3d');
       setGameMode('sandbox');
@@ -1837,6 +1965,8 @@ export function App() {
         onOpenShare={() => setShowShareModal(true)}
         onOpenPrivacy={() => setShowPrivacyModal(true)}
         onOpenSparksShop={() => setShowSparksShopModal(true)}
+        settingsOpen={showSettingsDrawer}
+        onSettingsOpenChange={setShowSettingsDrawer}
         onExportImage={handleExportImage}
         onClearBoard={handleClearBoard}
         isPro={isPro}
@@ -1898,6 +2028,9 @@ export function App() {
             glassTheme={glassTheme}
             resetCameraTrigger={reset3dCameraTrigger}
             onRegisterSnapshot={handleRegister3DSnapshot}
+            onRegisterPinProjector={handleRegister3DPinProjector}
+            isSimulating={isSimulating}
+            isPaused={hasOverlayModal || showSettingsDrawer}
           />
         </Suspense>
       ) : (
@@ -2140,8 +2273,9 @@ export function App() {
             onClick={() => {
               soundFX.playClick();
               NativeBridge.haptic('light');
-              setPan({ x: window.innerWidth / 2 - 100, y: window.innerHeight / 2 - 80 });
-              setZoom(1.15);
+              const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize);
+              setPan(cam.pan);
+              setZoom(cam.zoom);
             }}
             className="p-2 rounded-xl text-slate-400 hover:text-white transition"
             title="Reset Camera & Center Board"
@@ -2356,7 +2490,7 @@ export function App() {
           </button>
           <button
             onClick={() => {
-              const cam = getResponsiveCamera(tutorialActive);
+              const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize);
               setZoom(cam.zoom);
               setPan(cam.pan);
             }}
@@ -2481,6 +2615,9 @@ export function App() {
             onSelectPreset={(comps, wrs, presetTitle) => {
               setComponents(comps);
               setWires(wrs);
+              const cam = getResponsiveCamera(false, comps, gridSize);
+              setPan(cam.pan);
+              setZoom(cam.zoom);
               setActiveExperimentTitle(presetTitle || null);
               setActiveRealExperiment(null);
               setSelectedComponentId(null);
@@ -2645,6 +2782,7 @@ export function App() {
         selectedComponentId={selectedComponentId}
         activeScreen={activeScreen}
         viewMode={viewMode}
+        pin3DProjectorRef={pin3DProjectorRef}
         onComplete={handleCompleteTutorial}
         onSkip={handleSkipTutorial}
       />
@@ -2669,7 +2807,11 @@ export function App() {
       </div>
 
       {/* Cyber Toast Notifications Container */}
-      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={dismissToast}
+        hasBottomActionBar={activeScreen === 'challenges' || gameMode === 'challenge'}
+      />
 
       {/* 3D Mast Floating Bottom Navigation Bar */}
       <BottomNav3D

@@ -74,6 +74,8 @@ export interface TopBarProps {
   onCheckUpdates?: () => void;
   onReplayTutorial?: () => void;
   onOpenSparksShop?: () => void;
+  settingsOpen?: boolean;
+  onSettingsOpenChange?: (open: boolean) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -106,9 +108,20 @@ export const TopBar: React.FC<TopBarProps> = ({
   onCheckUpdates,
   onReplayTutorial,
   onOpenSparksShop,
+  settingsOpen: controlledSettingsOpen,
+  onSettingsOpenChange,
 }) => {
   const { lang, setLanguage, t } = useI18n();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [internalSettingsOpen, setInternalSettingsOpen] = useState(false);
+  const settingsOpen = controlledSettingsOpen !== undefined ? controlledSettingsOpen : internalSettingsOpen;
+  const setSettingsOpen = (val: boolean | ((prev: boolean) => boolean)) => {
+    const next = typeof val === 'function' ? val(settingsOpen) : val;
+    if (onSettingsOpenChange) {
+      onSettingsOpenChange(next);
+    } else {
+      setInternalSettingsOpen(next);
+    }
+  };
   const [notificationsEnabled, setNotificationsEnabled] = useState(() => notificationService.isEnabled());
   const [testNotifSending, setTestNotifSending] = useState(false);
   const [progress, setProgress] = useState<GameProgressState>(() => gameProgressService.getState());
@@ -157,14 +170,14 @@ export const TopBar: React.FC<TopBarProps> = ({
         style={{ paddingTop: 'max(6px, env(safe-area-inset-top, 0px))' }}
         className="fixed top-0 left-0 right-0 z-30 px-2 sm:px-4 pb-1.5 flex items-center justify-between gap-1.5 font-sans select-none pointer-events-none"
       >
-        {/* Left Floating Game HUD Pills: Brand + Level/XP + Sparks + Active Mission */}
-        <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1 overflow-x-auto scrollbar-none pointer-events-auto">
-          {/* Brand Pill */}
-          <div className="game-pill rounded-2xl px-1.5 py-1 sm:px-2.5 sm:py-1.5 flex items-center gap-1.5 shrink-0">
-            <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-cyan-500/25 via-sky-500/20 to-blue-600/30 border border-cyan-400/40 flex items-center justify-center shrink-0 overflow-hidden">
+        {/* Left Floating Game HUD Pills: Brand (sm+) + Level/XP + Sparks + Active Mission */}
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 shrink-0 pointer-events-auto">
+          {/* Brand Pill (hidden on < sm so LVL & Sparks never clip on narrow phones) */}
+          <div className="hidden sm:flex game-pill rounded-2xl px-2.5 py-1.5 items-center gap-1.5 shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-500/25 via-sky-500/20 to-blue-600/30 border border-cyan-400/40 flex items-center justify-center shrink-0 overflow-hidden">
               <ComponentIcon3D type="battery" size={22} interactive={false} />
             </div>
-            <h1 className="font-display font-bold text-xs sm:text-sm tracking-wider text-white leading-none hidden sm:block">
+            <h1 className="font-display font-bold text-sm tracking-wider text-white leading-none">
               Electro<span className="text-cyan-400">Lab</span> <span className="text-[10px] text-cyan-400">3D</span>
             </h1>
           </div>
@@ -273,13 +286,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             )}
           </button>
 
-          {/* Sound & Haptics Quick Toggle */}
+          {/* Sound & Haptics Quick Toggle (desktop/tablet; also in Settings drawer on mobile) */}
           <button
             onClick={() => {
               onToggleMute();
               NativeBridge.haptic('light');
             }}
-            className={`game-btn p-1.5 sm:p-2 rounded-2xl shrink-0 ${
+            className={`hidden sm:flex game-btn p-2 rounded-2xl shrink-0 ${
               isMuted ? 'game-btn-slate text-rose-400' : 'game-btn-slate text-cyan-300'
             }`}
             title={isMuted ? 'Unmute Sound FX' : 'Mute Sound FX'}
@@ -288,20 +301,20 @@ export const TopBar: React.FC<TopBarProps> = ({
             {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
 
-          {/* Quick Save / Presets */}
+          {/* Quick Save / Presets (desktop/tablet; also in Settings drawer on mobile) */}
           <button
             onClick={() => {
               soundFX.playClick();
               NativeBridge.haptic('light');
               onOpenPresets();
             }}
-            className="game-btn game-btn-slate p-1.5 sm:p-2 rounded-2xl text-cyan-300 shrink-0"
+            className="hidden sm:flex game-btn game-btn-slate p-2 rounded-2xl text-cyan-300 shrink-0"
             title="Load Presets & Examples"
           >
             <FolderOpen className="w-4 h-4" />
           </button>
 
-          {/* Real-time Oscilloscope (DSO) Quick Toggle */}
+          {/* Real-time Oscilloscope (DSO) Quick Toggle (desktop/tablet; also in Settings drawer on mobile) */}
           {onToggleOscilloscope && (activeScreen === 'circuit' || activeScreen === '3d') && (
             <button
               onClick={() => {
@@ -309,13 +322,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                 NativeBridge.haptic('light');
                 onToggleOscilloscope();
               }}
-              className={`game-btn p-1.5 sm:px-2.5 sm:py-1.5 rounded-2xl text-xs font-bold flex items-center gap-1 shrink-0 ${
+              className={`hidden sm:flex game-btn px-2.5 py-1.5 rounded-2xl text-xs font-bold items-center gap-1 shrink-0 ${
                 oscilloscopeOpen ? 'game-btn-amber' : 'game-btn-slate text-slate-300'
               }`}
               title="Toggle Live Oscilloscope (Key: O)"
             >
               <Activity className={`w-3.5 h-3.5 ${oscilloscopeOpen ? 'animate-pulse' : 'text-amber-400'}`} />
-              <span className="hidden sm:inline text-[11px] font-display">DSO</span>
+              <span className="text-[11px] font-display">DSO</span>
             </button>
           )}
 
@@ -417,7 +430,54 @@ export const TopBar: React.FC<TopBarProps> = ({
               </button>
             </div>
 
-            {/* App Language Selector (English Default / Hindi) */}
+            {/* Quick Lab Tools (mobile access for Presets & DSO moved out of compact TopBar) */}
+            <div className="sm:hidden grid grid-cols-2 gap-2">
+              <button
+                onClick={() => {
+                  soundFX.playClick();
+                  NativeBridge.haptic('light');
+                  setSettingsOpen(false);
+                  onOpenPresets();
+                }}
+                className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold text-cyan-300 bg-cyan-950/40 border border-cyan-500/30 transition active:scale-95"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Presets</span>
+              </button>
+              {onToggleOscilloscope && (activeScreen === 'circuit' || activeScreen === '3d') ? (
+                <button
+                  onClick={() => {
+                    soundFX.playClick();
+                    NativeBridge.haptic('light');
+                    setSettingsOpen(false);
+                    onToggleOscilloscope();
+                  }}
+                  className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold border transition active:scale-95 ${
+                    oscilloscopeOpen
+                      ? 'text-amber-200 bg-amber-500/25 border-amber-400/50'
+                      : 'text-amber-300 bg-amber-950/35 border-amber-500/30'
+                  }`}
+                >
+                  <Activity className="w-3.5 h-3.5" />
+                  <span>{oscilloscopeOpen ? 'Hide DSO' : 'DSO Scope'}</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => {
+                    soundFX.playClick();
+                    NativeBridge.haptic('light');
+                    setSettingsOpen(false);
+                    onOpenShare();
+                  }}
+                  className="flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold text-sky-300 bg-sky-950/40 border border-sky-500/30 transition active:scale-95"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Share</span>
+                </button>
+              )}
+            </div>
+
+            {/* App Language Selector (English / Hindi / Russian) */}
             <div className="p-2.5 rounded-2xl bg-slate-900/60 border border-white/5 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-white flex items-center gap-1.5">
@@ -425,15 +485,15 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <span>{t.appLanguage}</span>
                 </span>
                 <span className="text-[10px] font-mono text-cyan-400 font-bold uppercase">
-                  {lang === 'en' ? '🇬🇧 EN' : '🇮🇳 HI'}
+                  {lang === 'en' ? '🇬🇧 EN' : lang === 'hi' ? '🇮🇳 HI' : '🇷🇺 RU'}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   onClick={() => {
                     setLanguage('en');
                   }}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                  className={`px-1.5 py-1.5 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1 whitespace-nowrap ${
                     lang === 'en'
                       ? 'bg-cyan-500/25 text-cyan-300 border border-cyan-400/60 shadow-sm shadow-cyan-500/20'
                       : 'bg-slate-950 text-slate-400 border border-white/5 hover:text-white'
@@ -445,13 +505,25 @@ export const TopBar: React.FC<TopBarProps> = ({
                   onClick={() => {
                     setLanguage('hi');
                   }}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                  className={`px-1.5 py-1.5 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1 whitespace-nowrap ${
                     lang === 'hi'
                       ? 'bg-amber-500/25 text-amber-300 border border-amber-400/60 shadow-sm shadow-amber-500/20'
                       : 'bg-slate-950 text-slate-400 border border-white/5 hover:text-white'
                   }`}
                 >
                   <span>🇮🇳 हिन्दी</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setLanguage('ru');
+                  }}
+                  className={`px-1.5 py-1.5 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1 whitespace-nowrap ${
+                    lang === 'ru'
+                      ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/60 shadow-sm shadow-emerald-500/20'
+                      : 'bg-slate-950 text-slate-400 border border-white/5 hover:text-white'
+                  }`}
+                >
+                  <span>🇷🇺 Русский</span>
                 </button>
               </div>
             </div>
@@ -683,7 +755,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                 >
                   <div className="flex items-center gap-2">
                     <GraduationCap className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{lang === 'hi' ? 'इंटरैक्टिव ट्यूटोरियल फिर चलाएँ' : 'Replay Interactive Tutorial'}</span>
+                    <span>
+                      {lang === 'hi'
+                        ? 'इंटरैक्टिव ट्यूटोरियल फिर चलाएँ'
+                        : lang === 'ru'
+                        ? 'Повторить обучение'
+                        : 'Replay Interactive Tutorial'}
+                    </span>
                   </div>
                   <span className="text-[10px] text-amber-300/80 font-mono">30s</span>
                 </button>

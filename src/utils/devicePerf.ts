@@ -28,9 +28,11 @@ function detectWeakGpuTier(): PerfTier | null {
     }
 
     const renderer = String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || '').toLowerCase();
-    // Clean up temporary probe context immediately
+    // Clean up temporary probe context & canvas backing store immediately
     const loseExt = gl.getExtension('WEBGL_lose_context');
     if (loseExt) loseExt.loseContext();
+    canvas.width = 0;
+    canvas.height = 0;
 
     // Very weak / software / legacy GPUs
     if (
