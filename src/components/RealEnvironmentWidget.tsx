@@ -72,7 +72,15 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
   // Several switches share one row on phones so the panel leaves room for the circuit
   const sideBySide = (experiment.controls?.length ?? 0) > 1;
   const [showStoryModal, setShowStoryModal] = useState(false);
-  const [showCutaway, setShowCutaway] = useState(() => CUTAWAY_SUPPORTED_IDS.has(experiment.id));
+  // On phones the picture starts closed so the circuit stays visible; the 3D button opens it
+  const [showCutaway, setShowCutaway] = useState(
+    () => CUTAWAY_SUPPORTED_IDS.has(experiment.id) && window.innerWidth >= 640
+  );
+  const [cutawayExperimentId, setCutawayExperimentId] = useState(experiment.id);
+  if (cutawayExperimentId !== experiment.id) {
+    setCutawayExperimentId(experiment.id);
+    if (window.innerWidth < 640) setShowCutaway(false);
+  }
 
   const ldrComponent = useMemo(() => components.find((c) => c.type === 'ldr'), [components]);
   const relayComponent = useMemo(() => components.find((c) => c.type === 'relay'), [components]);
