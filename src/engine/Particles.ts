@@ -414,7 +414,7 @@ export class ParticleSystem {
           vy: 0,
           life: 1.0,
           maxLife: 6.0,
-          size: absI > 1.0 ? 3.5 : 2.8,
+          size: absI > 1.0 ? 2.6 : 2,
           color: particleColor,
           alpha: 1.0,
           pathWireId: wire.id,
@@ -715,16 +715,16 @@ export class ParticleSystem {
         ctx.moveTo(p.prevX, p.prevY);
         ctx.lineTo(p.x, p.y);
         ctx.strokeStyle = p.color;
-        ctx.lineWidth = s * 1.5;
+        ctx.lineWidth = s * 1.2;
         ctx.lineCap = 'round';
         ctx.shadowColor = p.color;
-        ctx.shadowBlur = 8;
+        ctx.shadowBlur = 4;
         ctx.stroke();
       }
 
       ctx.fillStyle = p.color;
       ctx.shadowColor = p.color;
-      ctx.shadowBlur = 12;
+      ctx.shadowBlur = 5;
       ctx.beginPath();
       ctx.arc(p.x, p.y, s * 1.6, 0, Math.PI * 2);
       ctx.fill();

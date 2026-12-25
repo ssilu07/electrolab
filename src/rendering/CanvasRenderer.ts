@@ -314,13 +314,7 @@ export class CanvasRenderer {
           ? '#fb923c'
           : wireStyle === 'wire_rgb_flow'
           ? `hsl(${rgbHue.toFixed(0)}, 95%, 62%)`
-          : baseWireColor === '#64748b'
-          ? '#38bdf8'
-          : baseWireColor === '#ef4444'
-          ? '#fb7185'
-          : baseWireColor === '#f59e0b'
-          ? '#38bdf8'
-          : baseWireColor;
+          : baseWireColor; // plain insulation keeps its own color, live or not
 
         // Build animated gradient strokes for premium Sparks Store wire skins
         let wireStrokeStyle: string | CanvasGradient = isHot ? '#ef4444' : isLiveCurrent ? neonColor : baseWireColor;
@@ -349,45 +343,34 @@ export class CanvasRenderer {
           wireStrokeStyle = grad;
         }
 
-        // 1. Soft 3D drop shadow on breadboard
-        ctx.beginPath();
-        ctx.moveTo(p1x, p1y + 5);
-        ctx.quadraticCurveTo(midX, midY + 8, p2x, p2y + 5);
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
-        ctx.lineWidth = 6.0;
-        ctx.lineCap = 'round';
-        ctx.stroke();
+        const strokeCable = (style: string | CanvasGradient, width: number, dx = 0, dy = 0) => {
+          ctx.beginPath();
+          ctx.moveTo(p1x + dx, p1y + dy);
+          ctx.quadraticCurveTo(midX + dx, midY + dy, p2x + dx, p2y + dy);
+          ctx.strokeStyle = style;
+          ctx.lineWidth = width;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        };
 
-        // 2. Electric Neon Outer Bloom when live current flows (Image 1 & 4 look!)
+        // 1. Soft two-layer drop shadow on the board
+        strokeCable('rgba(0, 0, 0, 0.16)', 9.5, 1.5, 5);
+        strokeCable('rgba(0, 0, 0, 0.32)', 6, 1, 3.5);
+
+        // 2. Glow: strong when overheating, only a faint halo for normal current
         if (isLiveCurrent || isHot) {
           ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(p1x, p1y);
-          ctx.quadraticCurveTo(midX, midY, p2x, p2y);
-          ctx.strokeStyle = isHot ? '#ef4444' : wireStrokeStyle;
-          ctx.globalAlpha = isHot ? 0.55 : 0.24 + currentIntensity * 0.24;
-          ctx.lineWidth = isHot ? 14 : 11;
-          ctx.lineCap = 'round';
+          ctx.globalAlpha = isHot ? 0.55 : 0.1 + currentIntensity * 0.12;
           ctx.shadowColor = neonColor;
-          ctx.shadowBlur = isHot ? 24 : 18;
-          ctx.stroke();
+          ctx.shadowBlur = isHot ? 24 : 10;
+          strokeCable(wireStrokeStyle, isHot ? 14 : 10);
           ctx.restore();
         }
 
-        // 3. Main Luminous Wire Core
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(p1x, p1y);
-        ctx.quadraticCurveTo(midX, midY, p2x, p2y);
-        ctx.strokeStyle = wireStrokeStyle;
-        ctx.lineWidth = isLiveCurrent ? 4.4 : 4.2;
-        ctx.lineCap = 'round';
-        if (isLiveCurrent || isHot) {
-          ctx.shadowColor = neonColor;
-          ctx.shadowBlur = 10;
-        }
-        ctx.stroke();
-        ctx.restore();
+        // 3. Round insulated cable: shaded rim, then the lit body
+        strokeCable(wireStrokeStyle, 6.4);
+        strokeCable('rgba(0, 0, 0, 0.45)', 6.4);
+        strokeCable(wireStrokeStyle, 4.4, -0.3, -0.5);
 
         // 3b. Woven braided highlight dashes for Copper Studio Lead
         if (!isHot && wireStyle === 'wire_braided_copper') {
@@ -403,18 +386,8 @@ export class CanvasRenderer {
           ctx.restore();
         }
 
-        // 4. White-Hot Luminous Center Filament / Specular Spine
-        ctx.beginPath();
-        ctx.moveTo(p1x, p1y - 0.5);
-        ctx.quadraticCurveTo(midX, midY - 0.8, p2x, p2y - 0.5);
-        ctx.strokeStyle = isHot
-          ? 'rgba(254, 240, 138, 0.9)'
-          : isLiveCurrent
-          ? 'rgba(224, 242, 254, 0.82)'
-          : 'rgba(255, 255, 255, 0.35)';
-        ctx.lineWidth = isLiveCurrent ? 1.6 : 1.2;
-        ctx.lineCap = 'round';
-        ctx.stroke();
+        // 4. Soft specular highlight along the upper side of the insulation
+        strokeCable(isHot ? 'rgba(254, 240, 138, 0.9)' : 'rgba(255, 255, 255, 0.42)', 1.1, -0.6, -1.3);
 
         // 5. Animated Glowing Energy Pulses along active wires
         if (isLiveCurrent && !isHot) {
@@ -431,37 +404,47 @@ export class CanvasRenderer {
             ctx.save();
             ctx.fillStyle = '#ffffff';
             ctx.shadowColor = neonColor;
-            ctx.shadowBlur = 10;
+            ctx.shadowBlur = 6;
             ctx.beginPath();
-            ctx.arc(px, py, 2.6, 0, Math.PI * 2);
+            ctx.arc(px, py, 1.9, 0, Math.PI * 2);
             ctx.fill();
             ctx.restore();
           }
         }
 
-        // 6. Glowing Solder-Pad / Connector Terminals at Pins
-        const drawTerminalNode = (x: number, y: number) => {
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
-          ctx.beginPath();
-          ctx.arc(x, y + 1.5, 4.6, 0, Math.PI * 2);
-          ctx.fill();
+        // 6. Molded black jumper plug with a gold pin at each end, aligned to the cable
+        const plugLen = Math.min(14, dist * 0.28);
+        const drawPlug = (x: number, y: number) => {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(Math.atan2(midY - y, midX - x));
 
-          ctx.fillStyle = isLiveCurrent ? '#0c4a6e' : '#0f172a';
-          ctx.strokeStyle = isLiveCurrent ? neonColor : '#475569';
-          ctx.lineWidth = 1.4;
-          ctx.beginPath();
-          ctx.arc(x, y, 4.0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+          // Housing, strain relief and its ribs
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+          ctx.fillRect(-3.5, -3, plugLen + 4, 9);
+          ctx.fillStyle = '#353b46';
+          ctx.fillRect(-4.5, -4.5, plugLen * 0.7 + 4.5, 9);
+          ctx.fillRect(plugLen * 0.7, -3.6, plugLen * 0.3, 7.2);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+          ctx.fillRect(-4.5, -4.5, plugLen * 0.7 + 4.5, 1.1);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+          ctx.fillRect(plugLen * 0.7, -4, 1, 8);
+          ctx.fillRect(plugLen * 0.85, -3.6, 0.9, 7.2);
 
-          ctx.fillStyle = isLiveCurrent ? '#e0f2fe' : '#cbd5e1';
+          // Gold contact
+          ctx.fillStyle = '#8a6a1f';
           ctx.beginPath();
-          ctx.arc(x, y, 1.7, 0, Math.PI * 2);
+          ctx.arc(0, 0, 2.6, 0, Math.PI * 2);
           ctx.fill();
+          ctx.fillStyle = '#f0c45c';
+          ctx.beginPath();
+          ctx.arc(-0.3, -0.3, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
         };
 
-        drawTerminalNode(p1x, p1y);
-        drawTerminalNode(p2x, p2y);
+        drawPlug(p1x, p1y);
+        drawPlug(p2x, p2y);
       }
 
       ctx.restore();

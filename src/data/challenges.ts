@@ -344,12 +344,14 @@ export const CHALLENGE_LEVELS: ChallengeLevel[] = [
     validate: (sim: SimulationResult, components: CircuitComponent[]) => {
       const timer = components.find((c) => c.type === 'timer_555');
       const outV = timer ? sim.pinVoltages.get(`${timer.id}:out`) ?? 0 : 0;
-      const completed = outV > 2.0 || sim.buzzerActive;
+      // A steady HIGH output is not oscillation: the 555 powers up HIGH with no timing parts wired
+      const freq = timer ? sim.timerFrequencies.get(timer.id) ?? 0 : 0;
+      const completed = freq > 2.0;
 
       const details = [
         { text: '555 Timer powered (VCC and GND)', satisfied: (sim.pinVoltages.get('ic555:vcc') ?? 0) > 7 },
         { text: 'Astable timing loop connected', satisfied: (sim.pinVoltages.get('ic555:thres') ?? 0) > 0.5 },
-        { text: `Timer output pin active (${outV.toFixed(2)}V)`, satisfied: outV > 2.0 },
+        { text: `Output oscillating above 2Hz (${freq.toFixed(1)}Hz, now ${outV.toFixed(2)}V)`, satisfied: completed },
       ];
 
       return {
@@ -780,19 +782,20 @@ export const CHALLENGE_LEVELS: ChallengeLevel[] = [
     title: 'Level 13: RC Energy Tank',
     subtitle: 'Capacitor Charging & Smoothing',
     description:
-      'Build an RC charging circuit! Charge the 100μF Capacitor through a 330Ω Resistor from the 9V Battery while lighting the status LED.',
+      'Build an RC charging circuit! Charge the 100μF Capacitor through a 330Ω Resistor from the 9V Battery, and light the status LED through its own 330Ω Resistor.',
     difficulty: 'Intermediate',
     targetGoal: 'Charge the capacitor above 4.0V and light the status LED safely.',
     hints: [
       'Connect Battery (+) -> Resistor -> Capacitor (+).',
       'Connect Capacitor (-) -> Battery (-).',
-      'Wire the LED across the capacitor (or in series with a 330Ω resistor) to show charge.',
+      'Connect Capacitor (+) -> second 330Ω Resistor -> LED Anode, and LED Cathode -> Battery (-). An LED straight across the capacitor holds it near 2V!',
     ],
     allowedComponents: ['battery', 'resistor', 'capacitor', 'led', 'switch', 'ground'],
     initialComponents: [
       { id: 'bat1', type: 'battery', x: -8, y: 0, rotation: 90, properties: { voltage: 9.0 } },
       { id: 'r1', type: 'resistor', x: -2, y: -3, rotation: 0, properties: { resistance: 330 } },
       { id: 'cap1', type: 'capacitor', x: 3, y: 0, rotation: 90, properties: { capacitance: 0.0001 } },
+      { id: 'r2', type: 'resistor', x: 7, y: -4, rotation: 0, properties: { resistance: 330 } },
       { id: 'led1', type: 'led', x: 8, y: 0, rotation: 90, properties: { color: 'green' } },
     ],
     initialWires: [],

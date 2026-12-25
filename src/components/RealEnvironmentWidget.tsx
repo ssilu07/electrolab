@@ -37,6 +37,7 @@ interface RealEnvironmentWidgetProps {
   components: CircuitComponent[];
   simulation?: SimulationResult;
   onUpdateComponentProperty: (compId: string, updates: Partial<CircuitComponent['properties']>) => void;
+  onRepairComponent: (compId: string) => void;
   onClose: () => void;
 }
 
@@ -63,10 +64,13 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
   components,
   simulation,
   onUpdateComponentProperty,
+  onRepairComponent,
   onClose,
 }) => {
   const { lang, t } = useI18n();
   const [isCollapsed, setIsCollapsed] = useState(false);
+  // Several switches share one row on phones so the panel leaves room for the circuit
+  const sideBySide = (experiment.controls?.length ?? 0) > 1;
   const [showStoryModal, setShowStoryModal] = useState(false);
   const [showCutaway, setShowCutaway] = useState(() => CUTAWAY_SUPPORTED_IDS.has(experiment.id));
 
@@ -93,7 +97,7 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
   const hasDayNight = experiment.environmentType === 'day_night' || Boolean(ldrComponent);
   const isWaterTank = experiment.id === 'water-tank-alarm' || experiment.environmentType === 'water_level';
   const isLaserTripwire = experiment.id === 'laser-burglar-alarm' || experiment.environmentType === 'laser_beam';
-  const isMotorStarter = experiment.environmentType === 'motor_load' || Boolean(motorComponent);
+  const isMotorStarter = experiment.environmentType === 'motor_load' || Boolean(motorComponent && stopSwitch);
   const isTouchSwitch = experiment.id === 'touch-switch';
   const supportsCutaway = CUTAWAY_SUPPORTED_IDS.has(experiment.id);
 
@@ -235,29 +239,29 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
 
   return (
     <>
-      <div className="fixed top-16 left-2.5 right-14 sm:right-auto sm:left-4 z-30 sm:w-80 md:w-[340px] max-h-[54vh] sm:max-h-[58vh] overflow-y-auto custom-scrollbar font-sans transition-all duration-300 pointer-events-auto">
-        <div className="bg-slate-950/95 backdrop-blur-2xl border-t border-cyan-400/40 border-x border-cyan-500/25 border-b border-black/80 rounded-2xl sm:rounded-3xl p-3 sm:p-4 shadow-[0_16px_40px_rgba(0,0,0,0.85),0_0_25px_rgba(0,229,255,0.18)] space-y-2.5 sm:space-y-3">
+      <div data-real-env-panel className="fixed top-16 left-2.5 right-14 sm:right-auto sm:left-4 z-30 sm:w-80 md:w-[340px] max-h-[54vh] sm:max-h-[58vh] overflow-y-auto custom-scrollbar font-sans transition-all duration-300 pointer-events-auto">
+        <div className="bg-slate-950/95 backdrop-blur-2xl border-t border-cyan-400/40 border-x border-cyan-500/25 border-b border-black/80 rounded-2xl sm:rounded-3xl p-2 sm:p-4 shadow-[0_16px_40px_rgba(0,0,0,0.85),0_0_25px_rgba(0,229,255,0.18)] space-y-1.5 sm:space-y-3">
           {/* Header */}
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-slate-950 shadow-md shadow-cyan-500/30 shrink-0">
+            <div className="flex items-center gap-2 min-w-0 pl-1 sm:pl-0">
+              <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-600 hidden sm:flex items-center justify-center text-slate-950 shadow-md shadow-cyan-500/30 shrink-0">
                 <Sparkles className="w-4 h-4 fill-slate-950" />
               </div>
               <div className="min-w-0">
                 <span className="text-[10px] uppercase font-mono tracking-wider text-cyan-400 font-bold block leading-none">
                   {t.envTestTitle}
                 </span>
-                <h4 className="text-xs sm:text-sm font-extrabold text-white leading-tight mt-0.5 truncate max-w-[165px] sm:max-w-[215px]">
+                <h4 className="text-xs sm:text-sm font-extrabold text-white leading-tight mt-0.5 truncate sm:max-w-[215px]">
                   {loc.title}
                 </h4>
               </div>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center sm:gap-1 shrink-0">
               {supportsCutaway && (
                 <button
                   onClick={() => setShowStoryModal(true)}
-                  className="p-1 text-cyan-400 hover:text-cyan-200 rounded-lg transition"
+                  className="hidden sm:block p-1 text-cyan-400 hover:text-cyan-200 rounded-lg transition"
                   title="Open 3-Step Visual Story & Cutaway"
                 >
                   <Maximize2 className="w-4 h-4" />
@@ -265,14 +269,14 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
               )}
               <button
                 onClick={() => setIsCollapsed(!isCollapsed)}
-                className="p-1 text-slate-400 hover:text-white rounded-lg transition"
+                className="w-11 h-11 sm:w-6 sm:h-6 flex items-center justify-center text-slate-400 hover:text-white rounded-lg transition"
                 title={isCollapsed ? 'Expand Widget' : 'Collapse Widget'}
               >
                 {isCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
               </button>
               <button
                 onClick={onClose}
-                className="p-1 text-slate-400 hover:text-rose-400 rounded-lg transition"
+                className="w-11 h-11 sm:w-6 sm:h-6 flex items-center justify-center text-slate-400 hover:text-rose-400 rounded-lg transition"
                 title="Close Environment Control"
               >
                 <X className="w-4 h-4" />
@@ -313,7 +317,7 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
           )}
 
           {!isCollapsed && (
-            <div className="pt-2 border-t border-white/10 space-y-2.5">
+            <div className="pt-1.5 sm:pt-2 border-t border-white/10 space-y-1.5 sm:space-y-2.5">
               {/* 1. LIVE DAY / NIGHT LIGHT SLIDER FOR LDR */}
               {hasDayNight && (
                 <div className="p-2.5 rounded-2xl bg-slate-900/90 border border-amber-400/25 space-y-2">
@@ -361,7 +365,7 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
                     value={sliderValue}
                     onChange={(e) => handleDayNightChange(parseFloat(e.target.value))}
                     aria-label="Day Night Light Level Slider"
-                    className="w-full h-2 rounded-full accent-amber-400 cursor-pointer bg-slate-800"
+                    className="block w-full h-11 sm:h-2 rounded-full accent-amber-400 cursor-pointer bg-transparent sm:bg-slate-800"
                   />
 
                   <div className="flex items-center gap-1.5">
@@ -376,7 +380,7 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
                           soundFX.playClick(1.1);
                           handleDayNightChange(preset.value);
                         }}
-                        className="flex-1 py-1 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[9px] font-mono font-bold text-slate-200 transition active:scale-95"
+                        className="flex-1 min-h-[40px] sm:min-h-0 py-1 px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[9px] font-mono font-bold text-slate-200 transition active:scale-95"
                       >
                         {preset.label}
                       </button>
@@ -429,7 +433,7 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
                     value={sliderValue}
                     onChange={(e) => handleWaterLevelChange(parseFloat(e.target.value))}
                     aria-label="Water Level Slider"
-                    className="w-full h-2 rounded-full accent-cyan-400 cursor-pointer bg-slate-800"
+                    className="block w-full h-11 sm:h-2 rounded-full accent-cyan-400 cursor-pointer bg-transparent sm:bg-slate-800"
                   />
 
                   <div className="flex items-center gap-1.5">
@@ -438,7 +442,7 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
                         soundFX.playClick(0.9);
                         handleWaterLevelChange(0.15);
                       }}
-                      className="flex-1 py-1 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10px] font-mono font-bold text-slate-200 transition active:scale-95"
+                      className="flex-1 min-h-[40px] sm:min-h-0 py-1 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10px] font-mono font-bold text-slate-200 transition active:scale-95"
                     >
                       Drain (15%)
                     </button>
@@ -447,7 +451,7 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
                         soundFX.playClick(1.4);
                         handleWaterLevelChange(0.85);
                       }}
-                      className="flex-1 py-1 px-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-[10px] font-mono font-bold text-rose-300 transition active:scale-95"
+                      className="flex-1 min-h-[40px] sm:min-h-0 py-1 px-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-[10px] font-mono font-bold text-rose-300 transition active:scale-95"
                     >
                       Test Full Alarm (85%)
                     </button>
@@ -542,14 +546,14 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       onClick={handleMotorStart}
-                      className="py-1.5 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
+                      className="min-h-[44px] sm:min-h-0 py-1.5 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
                       <span>START (Latch)</span>
                     </button>
                     <button
                       onClick={handleMotorStop}
-                      className="py-1.5 px-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
+                      className="min-h-[44px] sm:min-h-0 py-1.5 px-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition"
                     >
                       <Square className="w-3 h-3 fill-current" />
                       <span>STOP (Release)</span>
@@ -577,8 +581,99 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
                 </button>
               )}
 
-              {/* 6. TEMPERATURE / LOAD STRESS INDICATOR (Always visible) */}
-              <div className="p-2.5 rounded-2xl bg-slate-900/90 border border-white/10 space-y-1.5">
+              {/* Controls declared by the experiment itself */}
+              {experiment.controls && (
+                <div
+                  className={`p-1.5 sm:p-2.5 rounded-2xl bg-slate-900/90 border border-cyan-400/25 grid gap-1.5 sm:gap-2 ${
+                    sideBySide ? 'grid-cols-3 sm:grid-cols-1' : 'grid-cols-1'
+                  }`}
+                >
+                  {experiment.controls.map((control) => {
+                    const target = components.find((c) => c.id === control.targetId);
+                    if (!target) return null;
+                    const label = lang === 'hi' ? control.labelHi : control.label;
+                    const value = target.properties.sliderValue ?? 0.5;
+                    const isOn =
+                      control.kind === 'toggle'
+                        ? Boolean(target.properties.closed)
+                        : value >= (control.threshold ?? 0.5);
+                    const status = isOn
+                      ? (lang === 'hi' ? control.onLabelHi : control.onLabel) ?? (lang === 'hi' ? 'चालू' : 'ON')
+                      : (lang === 'hi' ? control.offLabelHi : control.offLabel) ?? (lang === 'hi' ? 'बंद' : 'OFF');
+
+                    if (control.kind === 'toggle') {
+                      return (
+                        <button
+                          key={control.targetId}
+                          role="switch"
+                          aria-checked={isOn}
+                          aria-label={label}
+                          onClick={() => {
+                            soundFX.playClick(isOn ? 0.9 : 1.3);
+                            NativeBridge.haptic('light');
+                            onUpdateComponentProperty(control.targetId, { closed: !isOn });
+                          }}
+                          className={`w-full min-h-[44px] sm:min-h-[40px] py-1.5 rounded-xl border text-[11px] font-bold flex items-center transition active:scale-95 ${
+                            sideBySide
+                              ? 'flex-col justify-center px-1 leading-tight sm:flex-row sm:justify-between sm:px-2.5 sm:gap-2'
+                              : 'justify-between px-2.5 gap-2'
+                          } ${
+                            isOn
+                              ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-200'
+                              : 'bg-slate-800 border-white/10 text-slate-300'
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <Power className={`w-3.5 h-3.5 ${sideBySide ? 'hidden sm:block' : ''}`} />
+                            {label}
+                          </span>
+                          <span className="text-[10px] font-mono">{status}</span>
+                        </button>
+                      );
+                    }
+                    return (
+                      <label key={control.targetId} className="block px-1 pt-1 sm:p-0 sm:space-y-1.5 text-[11px] font-bold text-white">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5">
+                            <Droplets className="w-3.5 h-3.5 text-cyan-300" />
+                            {label}
+                          </span>
+                          <span className="text-[10px] font-mono text-cyan-300">
+                            {Math.round(value * 100)}% &bull; {status}
+                          </span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          value={value}
+                          aria-label={label}
+                          onChange={(e) =>
+                            onUpdateComponentProperty(control.targetId, { sliderValue: parseFloat(e.target.value) })
+                          }
+                          className="block w-full h-11 sm:h-2 rounded-full accent-cyan-400 cursor-pointer bg-transparent sm:bg-slate-800"
+                        />
+                      </label>
+                    );
+                  })}
+                  {components
+                    .filter((c) => c.type === 'fuse' && simulation?.blownComponents.has(c.id))
+                    .map((fuse) => (
+                      <button
+                        key={fuse.id}
+                        onClick={() => onRepairComponent(fuse.id)}
+                        className="col-span-full w-full min-h-[44px] sm:min-h-[40px] py-1.5 px-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-black flex items-center justify-center gap-1.5 transition active:scale-95"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>{lang === 'hi' ? 'फ्यूज उड़ गया! नया फ्यूज लगाएँ' : 'Fuse blown! Fit a new fuse'}</span>
+                      </button>
+                    ))}
+                </div>
+              )}
+
+              {/* 6. TEMPERATURE / LOAD STRESS INDICATOR (hidden on phones to keep the circuit in view) */}
+              <div className="hidden sm:block p-2.5 rounded-2xl bg-slate-900/90 border border-white/10 space-y-1.5">
                 <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
                   <span className="flex items-center gap-1.5 font-bold text-slate-200">
                     <Thermometer
@@ -655,7 +750,7 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
               )}
 
               {/* General Info / Real-Life Cost Badge */}
-              <div className="flex items-center justify-between pt-1 text-[10px] font-mono text-slate-400 border-t border-white/5">
+              <div className="hidden sm:flex items-center justify-between pt-1 text-[10px] font-mono text-slate-400 border-t border-white/5">
                 <span className="text-amber-400/80">{t.diyCost}: {loc.cost}</span>
                 <span className="flex items-center gap-1 text-slate-300">
                   <Volume2 className="w-3 h-3 text-cyan-400" />

@@ -17,6 +17,19 @@ export interface RealPartItem {
   role: string;
 }
 
+/** A switch or slider shown in the live widget, driving one component of the circuit. */
+export interface ExperimentControl {
+  kind: 'toggle' | 'slider';
+  targetId: string; // toggle sets `closed`, slider sets `sliderValue`
+  label: string;
+  labelHi: string;
+  onLabel?: string;
+  onLabelHi?: string;
+  offLabel?: string;
+  offLabelHi?: string;
+  threshold?: number; // slider value at which onLabel applies
+}
+
 export interface RealExperiment {
   id: string;
   name: string;
@@ -44,6 +57,7 @@ export interface RealExperiment {
   safetyWarning?: string;
   safetyWarningHi?: string;
   environmentType?: 'day_night' | 'water_level' | 'laser_beam' | 'motor_load';
+  controls?: ExperimentControl[];
   targetComponentId?: string;
   components: CircuitComponent[];
   wires: CircuitWire[];
@@ -168,24 +182,24 @@ export const REAL_EXPERIMENTS: RealExperiment[] = [
       'In daylight, the LDR has very low resistance (100Ω), keeping base voltage below 0.7V so the transistor stays OFF. When darkness falls, LDR resistance surges to 100kΩ, raising base voltage and saturating the transistor to switch ON the lamp!',
     howItWorksHi:
       'दिन की रोशनी में LDR का रेजिस्टेंस कम (100Ω) रहता है, जिससे बेस वोल्टेज 0.7V से नीचे रहता है और ट्रांजिस्टर OFF रहता है। जैसे ही अंधेरा होता है, LDR का रेजिस्टेंस बढ़कर 100kΩ हो जाता है, बेस वोल्टेज बढ़ता है और ट्रांजिस्टर ON होकर बल्ब जला देता है।',
-    componentsList: ['1x 9V Battery', '1x LDR (Photoresistor)', '1x 2N2222 NPN Transistor', '1x 10kΩ Resistor', '1x 330Ω Resistor', '1x Amber LED Lamp'],
-    componentsListHi: ['1x 9V बैटरी', '1x LDR लाइट सेंसर', '1x 2N2222 NPN ट्रांजिस्टर', '1x 10kΩ रेसिस्टर', '1x 330Ω रेसिस्टर', '1x एम्बर LED लैंप'],
+    componentsList: ['1x 9V Battery', '1x LDR (Photoresistor)', '1x 2N2222 NPN Transistor', '1x 100kΩ Resistor', '1x 330Ω Resistor', '1x Amber LED Lamp'],
+    componentsListHi: ['1x 9V बैटरी', '1x LDR लाइट सेंसर', '1x 2N2222 NPN ट्रांजिस्टर', '1x 100kΩ रेसिस्टर', '1x 330Ω रेसिस्टर', '1x एम्बर LED लैंप'],
     environmentType: 'day_night',
     targetComponentId: 'ldr1',
     components: [
       { id: 'bat1', type: 'battery', x: -8, y: 0, rotation: 90, properties: { voltage: 9.0 } },
-      { id: 'ldr1', type: 'ldr', x: -2, y: -3, rotation: 0, properties: { sliderValue: 0.1, label: 'LDR Light Sensor' } },
-      { id: 'r_div', type: 'resistor', x: -2, y: 2, rotation: 90, properties: { resistance: 10000, label: '10kΩ Divider' } },
+      { id: 'ldr1', type: 'ldr', x: -2, y: 2, rotation: 90, properties: { sliderValue: 0.1, label: 'LDR Light Sensor' } },
+      { id: 'r_div', type: 'resistor', x: -2, y: -3, rotation: 0, properties: { resistance: 100000, label: '100kΩ Divider' } },
       { id: 'q1', type: 'transistor_npn', x: 3, y: 2, rotation: 0, properties: { label: '2N2222 Switch' } },
       { id: 'r_led', type: 'resistor', x: 3, y: -3, rotation: 90, properties: { resistance: 330, label: '330Ω Limiter' } },
       { id: 'led1', type: 'led', x: 7, y: -1, rotation: 90, properties: { color: 'amber', label: 'Street Lamp' } },
       { id: 'gnd1', type: 'ground', x: -8, y: 5, rotation: 0, properties: {} },
     ],
     wires: [
-      { id: 'w1', fromPinId: 'bat1:pos', toPinId: 'ldr1:p1', color: '#ef4444', current: 0 },
-      { id: 'w2', fromPinId: 'ldr1:p2', toPinId: 'r_div:p1', color: '#38bdf8', current: 0 },
-      { id: 'w3', fromPinId: 'r_div:p1', toPinId: 'q1:b', color: '#38bdf8', current: 0 },
-      { id: 'w4', fromPinId: 'r_div:p2', toPinId: 'bat1:neg', color: '#64748b', current: 0 },
+      { id: 'w1', fromPinId: 'bat1:pos', toPinId: 'r_div:p1', color: '#ef4444', current: 0 },
+      { id: 'w2', fromPinId: 'r_div:p2', toPinId: 'ldr1:p1', color: '#38bdf8', current: 0 },
+      { id: 'w3', fromPinId: 'ldr1:p1', toPinId: 'q1:b', color: '#38bdf8', current: 0 },
+      { id: 'w4', fromPinId: 'ldr1:p2', toPinId: 'bat1:neg', color: '#64748b', current: 0 },
       { id: 'w5', fromPinId: 'bat1:pos', toPinId: 'r_led:p1', color: '#ef4444', current: 0 },
       { id: 'w6', fromPinId: 'r_led:p2', toPinId: 'led1:anode', color: '#f59e0b', current: 0 },
       { id: 'w7', fromPinId: 'led1:cathode', toPinId: 'q1:c', color: '#f59e0b', current: 0 },
@@ -911,6 +925,354 @@ export const REAL_EXPERIMENTS: RealExperiment[] = [
       { id: 'w12', fromPinId: 'r_led:p2', toPinId: 'led_run:anode', color: '#22c55e', current: 0 },
       { id: 'w13', fromPinId: 'led_run:cathode', toPinId: 'bat1:neg', color: '#64748b', current: 0 },
       { id: 'w14', fromPinId: 'bat1:neg', toPinId: 'gnd1:gnd', color: '#64748b', current: 0 },
+    ],
+  },
+  // --------------------------------------------------------------------------
+  // Power-Cut Emergency Light (relay NC changeover)
+  // --------------------------------------------------------------------------
+  {
+    id: 'emergency-light',
+    name: 'Power-Cut Emergency Light',
+    nameHi: 'बिजली जाते ही जलने वाली इमरजेंसी लाइट',
+    category: 'home',
+    badge: 'NEW',
+    badgeHi: 'नया',
+    diyCost: '$1.50',
+    diyCostHi: '₹120',
+    difficulty: 'Beginner',
+    viralHook: 'The power goes out and a light turns on by itself. How does it know?',
+    viralHookHi: 'बिजली गई और लाइट अपने आप जल गई! उसे पता कैसे चला?',
+    description:
+      'A relay keeps watch on the mains adapter. While power is present the backup lamp stays off; the moment it fails, the relay lets go and connects the backup battery to the emergency lamp.',
+    descriptionHi:
+      'रिले मेन्स एडाप्टर पर नज़र रखती है। बिजली रहने तक बैकअप लैंप बंद रहता है; बिजली जाते ही रिले छूट जाती है और बैकअप बैटरी को इमरजेंसी लैंप से जोड़ देती है।',
+    howItWorks:
+      'The adapter feeds the relay coil, which pulls the contact away from NC (Normally Closed), so the emergency lamp is off. When the adapter loses power the coil releases, a spring returns the contact to NC, and the backup battery lights the lamp. No sensor or chip is needed.',
+    howItWorksHi:
+      'एडाप्टर रिले की कॉइल को चलाता है, जो संपर्क को NC (Normally Closed) से दूर खींचे रखती है, इसलिए इमरजेंसी लैंप बंद रहता है। बिजली जाते ही कॉइल छूटती है, स्प्रिंग संपर्क को वापस NC पर ले आती है और बैकअप बैटरी लैंप जला देती है। किसी सेंसर या चिप की ज़रूरत नहीं।',
+    componentsList: ['1x 9V DC Adapter (Mains side)', '1x 9V Backup Battery', '1x Switch (Power Cut)', '1x 9V SPDT Relay', '1x 1N4007 Flyback Diode', '2x 330Ω Resistor', '1x Green LED', '1x Yellow LED'],
+    componentsListHi: ['1x 9V DC एडाप्टर (मेन्स)', '1x 9V बैकअप बैटरी', '1x स्विच (बिजली कट)', '1x 9V SPDT रिले', '1x 1N4007 फ्लाईबैक डायोड', '2x 330Ω रेसिस्टर', '1x ग्रीन LED', '1x येलो LED'],
+    realParts: [
+      { name: '9V DC Adapter', spec: 'Sealed, isolated, ≥200mA', qty: '1x', role: 'Stands for mains power' },
+      { name: '9V Backup Battery', spec: '9V PP3 + snap clip', qty: '1x', role: 'Runs the emergency lamp' },
+      { name: 'SPDT Relay', spec: '9V DC coil (SRD-09VDC-SL-C)', qty: '1x', role: 'Detects the power cut' },
+      { name: '1N4007 Diode', spec: '1A 1000V', qty: '1x', role: 'Absorbs the coil voltage spike' },
+      { name: 'LEDs + 330Ω Resistors', spec: '5mm green and yellow, 1/4W', qty: '2x ea', role: 'Mains indicator & emergency lamp' },
+      { name: 'Toggle Switch', spec: 'SPST', qty: '1x', role: 'Simulates the power cut' },
+    ],
+    assemblySteps: [
+      'Join the adapter (-) and backup battery (-) to the same GND rail.',
+      'Wire adapter (+) through the switch to relay Coil1, and Coil2 to GND. Add the 1N4007 across the coil, silver band towards Coil1.',
+      'Add the mains indicator: switch output -> 330Ω -> green LED -> GND.',
+      'Wire backup battery (+) to relay COM, then relay NC -> 330Ω -> yellow LED -> GND. Leave NO empty.',
+      'Turn the switch on: green is lit, yellow is off. Turn it off: you should hear a click and yellow lights up.',
+    ],
+    assemblyStepsHi: [
+      'एडाप्टर (-) और बैकअप बैटरी (-) को एक ही GND रेल से जोड़ें।',
+      'एडाप्टर (+) को स्विच से होते हुए रिले कॉइल1 से और कॉइल2 को GND से जोड़ें। कॉइल के पार 1N4007 लगाएँ, सिल्वर बैंड कॉइल1 की तरफ।',
+      'मेन्स इंडिकेटर जोड़ें: स्विच आउटपुट -> 330Ω -> ग्रीन LED -> GND।',
+      'बैकअप बैटरी (+) को रिले COM से, फिर रिले NC -> 330Ω -> येलो LED -> GND जोड़ें। NO खाली रहने दें।',
+      'स्विच ON करें: ग्रीन जलेगी, येलो बंद। स्विच OFF करें: क्लिक की आवाज़ आएगी और येलो जल उठेगी।',
+    ],
+    safetyWarning:
+      'MAINS SAFETY: Use only the low-voltage DC output of a sealed adapter as the "mains" side. Never connect 120V/230V AC to a breadboard or to the relay coil.',
+    safetyWarningHi:
+      'मेन्स सुरक्षा: "मेन्स" की जगह केवल सीलबंद एडाप्टर का लो-वोल्टेज DC आउटपुट इस्तेमाल करें। ब्रेडबोर्ड या रिले कॉइल पर कभी भी 230V AC न जोड़ें।',
+    controls: [
+      { kind: 'toggle', targetId: 'sw_mains', label: 'Mains power', labelHi: 'घर की बिजली', onLabel: 'ON', onLabelHi: 'चालू', offLabel: 'POWER CUT', offLabelHi: 'बिजली गई' },
+    ],
+    targetComponentId: 'sw_mains',
+    components: [
+      { id: 'bat_mains', type: 'battery', x: -11, y: -2, rotation: 90, properties: { voltage: 9.0, label: 'Mains Adapter' } },
+      { id: 'sw_mains', type: 'switch', x: -7, y: -6, rotation: 0, properties: { closed: true, label: 'Mains Power' } },
+      { id: 'r_main', type: 'resistor', x: 0, y: -6, rotation: 0, properties: { resistance: 330, label: '330Ω Limiter' } },
+      { id: 'led_mains', type: 'led', x: 6, y: -6, rotation: 0, properties: { color: 'green', label: 'Mains OK' } },
+      { id: 'd_fly', type: 'diode', x: -4, y: 0, rotation: 270, properties: { label: '1N4007 Flyback' } },
+      { id: 'rly1', type: 'relay', x: 1, y: 0, rotation: 0, properties: { label: 'Changeover Relay' } },
+      { id: 'r_em', type: 'resistor', x: 7, y: -1, rotation: 0, properties: { resistance: 330, label: '330Ω Limiter' } },
+      { id: 'led_em', type: 'led', x: 11, y: 1, rotation: 90, properties: { color: 'yellow', label: 'Emergency Lamp' } },
+      { id: 'bat_backup', type: 'battery', x: -1, y: 5, rotation: 0, properties: { voltage: 9.0, label: 'Backup Battery' } },
+      { id: 'gnd1', type: 'ground', x: -11, y: 7, rotation: 0, properties: {} },
+    ],
+    wires: [
+      { id: 'w1', fromPinId: 'bat_mains:pos', toPinId: 'sw_mains:p1', color: '#ef4444', current: 0 },
+      { id: 'w2', fromPinId: 'sw_mains:p2', toPinId: 'rly1:coil1', color: '#ef4444', current: 0 },
+      { id: 'w3', fromPinId: 'rly1:coil2', toPinId: 'bat_mains:neg', color: '#64748b', current: 0 },
+      { id: 'w4', fromPinId: 'd_fly:cathode', toPinId: 'rly1:coil1', color: '#ef4444', current: 0 },
+      { id: 'w5', fromPinId: 'd_fly:anode', toPinId: 'rly1:coil2', color: '#64748b', current: 0 },
+      { id: 'w6', fromPinId: 'sw_mains:p2', toPinId: 'r_main:p1', color: '#ef4444', current: 0 },
+      { id: 'w7', fromPinId: 'r_main:p2', toPinId: 'led_mains:anode', color: '#22c55e', current: 0 },
+      { id: 'w8', fromPinId: 'led_mains:cathode', toPinId: 'bat_mains:neg', color: '#64748b', current: 0 },
+      { id: 'w9', fromPinId: 'bat_backup:pos', toPinId: 'rly1:com', color: '#f59e0b', current: 0 },
+      { id: 'w10', fromPinId: 'rly1:nc', toPinId: 'r_em:p1', color: '#f59e0b', current: 0 },
+      { id: 'w11', fromPinId: 'r_em:p2', toPinId: 'led_em:anode', color: '#f59e0b', current: 0 },
+      { id: 'w12', fromPinId: 'led_em:cathode', toPinId: 'bat_backup:neg', color: '#64748b', current: 0 },
+      { id: 'w13', fromPinId: 'bat_backup:neg', toPinId: 'bat_mains:neg', color: '#64748b', current: 0 },
+      { id: 'w14', fromPinId: 'bat_mains:neg', toPinId: 'gnd1:gnd', color: '#64748b', current: 0 },
+    ],
+  },
+
+  // --------------------------------------------------------------------------
+  // Home Fuse / MCB: overload and short circuit
+  // --------------------------------------------------------------------------
+  {
+    id: 'home-fuse-overload',
+    name: 'Home Fuse & Overload Protection',
+    nameHi: 'घर का फ्यूज: ओवरलोड से सुरक्षा',
+    category: 'home',
+    badge: 'NEW',
+    badgeHi: 'नया',
+    diyCost: '$0.80',
+    diyCostHi: '₹60',
+    difficulty: 'Beginner',
+    viralHook: 'Fan and heater together and the fuse blows. Which one is to blame?',
+    viralHookHi: 'पंखा और हीटर साथ चलाए और फ्यूज उड़ गया! गलती किसकी?',
+    description:
+      'A mini house on one 0.5A fuse: a lamp, a fan and a heater. Each is safe alone, but the fan and heater together draw too much current and the fuse cuts the power to protect the wiring.',
+    descriptionHi:
+      '0.5A के एक फ्यूज पर छोटा सा घर: लैंप, पंखा और हीटर। अकेले-अकेले सब सुरक्षित हैं, पर पंखा और हीटर साथ चलाने पर करंट सीमा से ज़्यादा हो जाता है और फ्यूज बिजली काटकर तारों को बचा लेता है।',
+    howItWorks:
+      'Appliances at home are wired in parallel, so their currents add up in the main wire. Lamp 0.02A + fan 0.22A + heater 0.41A is about 0.65A, above the 0.5A rating, so the thin fuse wire melts. A short circuit has almost no resistance, so current shoots up and the fuse blows instantly. An MCB does the same job but can be reset.',
+    howItWorksHi:
+      'घर के उपकरण पैरेलल में जुड़े होते हैं, इसलिए मुख्य तार में सबका करंट जुड़ जाता है। लैंप 0.02A + पंखा 0.22A + हीटर 0.41A मिलकर लगभग 0.65A, जो 0.5A की सीमा से ज़्यादा है, इसलिए फ्यूज का पतला तार पिघल जाता है। शॉर्ट सर्किट में रेसिस्टेंस लगभग शून्य होता है, करंट बहुत बढ़ जाता है और फ्यूज तुरंत उड़ता है। MCB यही काम करता है, पर उसे दोबारा चालू किया जा सकता है।',
+    componentsList: ['1x 9V DC Supply', '1x 0.5A Fuse', '1x 330Ω Resistor', '1x Yellow LED Lamp', '1x DC Motor (Fan)', '1x 22Ω 5W Resistor (Heater)', '3x Switch'],
+    componentsListHi: ['1x 9V DC सप्लाई', '1x 0.5A फ्यूज', '1x 330Ω रेसिस्टर', '1x येलो LED लैंप', '1x DC मोटर (पंखा)', '1x 22Ω 5W रेसिस्टर (हीटर)', '3x स्विच'],
+    realParts: [
+      { name: '9V DC Adapter', spec: 'Current-limited, 1A', qty: '1x', role: 'Main supply' },
+      { name: 'Glass Fuse + Holder', spec: '0.5A fast-blow, 5x20mm', qty: '1x', role: 'Cuts power on overload' },
+      { name: 'DC Motor', spec: 'Small 9V motor, about 0.2A', qty: '1x', role: 'Fan load' },
+      { name: '22Ω Power Resistor', spec: '5W cement (gets hot)', qty: '1x', role: 'Heater load' },
+      { name: 'Yellow LED + 330Ω', spec: '5mm + 1/4W', qty: '1x ea', role: 'Lamp load & power indicator' },
+      { name: 'Toggle Switches', spec: 'SPST', qty: '2x', role: 'Fan and heater switches' },
+    ],
+    assemblySteps: [
+      'Wire supply (+) to one end of the fuse holder. Everything else connects after the fuse.',
+      'Connect the lamp: fuse output -> 330Ω -> LED -> GND.',
+      'Connect the fan: fuse output -> switch -> motor -> GND.',
+      'Connect the heater: fuse output -> switch -> 22Ω 5W resistor -> GND. Do not touch it, it gets hot.',
+      'Run the fan alone, then the heater alone, then both. Do the short-circuit test only in this simulator, never on a real supply.',
+    ],
+    assemblyStepsHi: [
+      'सप्लाई (+) को फ्यूज होल्डर के एक सिरे से जोड़ें। बाकी सब कुछ फ्यूज के बाद जुड़ेगा।',
+      'लैंप जोड़ें: फ्यूज आउटपुट -> 330Ω -> LED -> GND।',
+      'पंखा जोड़ें: फ्यूज आउटपुट -> स्विच -> मोटर -> GND।',
+      'हीटर जोड़ें: फ्यूज आउटपुट -> स्विच -> 22Ω 5W रेसिस्टर -> GND। इसे छुएँ नहीं, यह गर्म होता है।',
+      'पहले पंखा अकेला, फिर हीटर अकेला, फिर दोनों चलाएँ। शॉर्ट सर्किट टेस्ट केवल इस सिम्युलेटर में करें, असली सप्लाई पर कभी नहीं।',
+    ],
+    safetyWarning:
+      'FIRE SAFETY: Never replace a blown fuse with a thicker wire or foil; the house wiring then overheats instead. Find and remove the fault first. Never short a real battery or supply, and leave home mains repairs to an electrician.',
+    safetyWarningHi:
+      'आग से सुरक्षा: उड़े हुए फ्यूज की जगह कभी मोटा तार या फॉइल न लगाएँ, वरना फ्यूज की जगह घर की वायरिंग गर्म होगी। पहले खराबी ढूँढकर हटाएँ। असली बैटरी या सप्लाई को कभी शॉर्ट न करें, और घर की बिजली का काम इलेक्ट्रीशियन से ही कराएँ।',
+    controls: [
+      { kind: 'toggle', targetId: 'sw_fan', label: 'Fan (0.22A)', labelHi: 'पंखा (0.22A)' },
+      { kind: 'toggle', targetId: 'sw_heater', label: 'Heater (0.41A)', labelHi: 'हीटर (0.41A)' },
+      { kind: 'toggle', targetId: 'sw_short', label: 'Short circuit!', labelHi: 'शॉर्ट सर्किट!' },
+    ],
+    targetComponentId: 'fuse1',
+    components: [
+      { id: 'bat1', type: 'battery', x: -11, y: 0, rotation: 90, properties: { voltage: 9.0, label: 'Main Supply' } },
+      { id: 'fuse1', type: 'fuse', x: -6, y: -6, rotation: 0, properties: { resistance: 0.05, maxCurrent: 0.5, label: '0.5A Main Fuse' } },
+      { id: 'r_lamp', type: 'resistor', x: -2, y: -2, rotation: 90, properties: { resistance: 330, label: '330Ω Limiter' } },
+      { id: 'led_lamp', type: 'led', x: -2, y: 3, rotation: 90, properties: { color: 'yellow', label: 'Room Lamp' } },
+      { id: 'sw_fan', type: 'switch', x: 3, y: -3, rotation: 90, properties: { closed: false, label: 'Fan Switch' } },
+      { id: 'motor_fan', type: 'dc_motor', x: 3, y: 2, rotation: 90, properties: { resistance: 40, label: 'Fan' } },
+      { id: 'sw_heater', type: 'switch', x: 8, y: -3, rotation: 90, properties: { closed: false, label: 'Heater Switch' } },
+      { id: 'r_heater', type: 'resistor', x: 8, y: 2, rotation: 90, properties: { resistance: 22, ratedPower: 5, label: '22Ω Heater' } },
+      { id: 'sw_short', type: 'switch', x: 12, y: 0, rotation: 90, properties: { closed: false, label: 'Short Circuit Fault' } },
+      { id: 'gnd1', type: 'ground', x: -11, y: 7, rotation: 0, properties: {} },
+    ],
+    wires: [
+      { id: 'w1', fromPinId: 'bat1:pos', toPinId: 'fuse1:p1', color: '#ef4444', current: 0 },
+      { id: 'w2', fromPinId: 'fuse1:p2', toPinId: 'r_lamp:p1', color: '#f59e0b', current: 0 },
+      { id: 'w3', fromPinId: 'r_lamp:p2', toPinId: 'led_lamp:anode', color: '#f59e0b', current: 0 },
+      { id: 'w4', fromPinId: 'led_lamp:cathode', toPinId: 'bat1:neg', color: '#64748b', current: 0 },
+      { id: 'w5', fromPinId: 'fuse1:p2', toPinId: 'sw_fan:p1', color: '#38bdf8', current: 0 },
+      { id: 'w6', fromPinId: 'sw_fan:p2', toPinId: 'motor_fan:pos', color: '#38bdf8', current: 0 },
+      { id: 'w7', fromPinId: 'motor_fan:neg', toPinId: 'bat1:neg', color: '#64748b', current: 0 },
+      { id: 'w8', fromPinId: 'fuse1:p2', toPinId: 'sw_heater:p1', color: '#f97316', current: 0 },
+      { id: 'w9', fromPinId: 'sw_heater:p2', toPinId: 'r_heater:p1', color: '#f97316', current: 0 },
+      { id: 'w10', fromPinId: 'r_heater:p2', toPinId: 'bat1:neg', color: '#64748b', current: 0 },
+      { id: 'w11', fromPinId: 'fuse1:p2', toPinId: 'sw_short:p1', color: '#ef4444', current: 0 },
+      { id: 'w12', fromPinId: 'sw_short:p2', toPinId: 'bat1:neg', color: '#64748b', current: 0 },
+      { id: 'w13', fromPinId: 'bat1:neg', toPinId: 'gnd1:gnd', color: '#64748b', current: 0 },
+    ],
+  },
+
+  // --------------------------------------------------------------------------
+  // Inside a Mobile Charger: bridge rectifier + smoothing capacitor
+  // --------------------------------------------------------------------------
+  {
+    id: 'inside-mobile-charger',
+    name: 'Inside a Mobile Charger (AC to DC)',
+    nameHi: 'मोबाइल चार्जर के अंदर: AC से DC',
+    category: 'gadgets',
+    isPro: true,
+    badge: 'NEW',
+    badgeHi: 'नया',
+    diyCost: '$0.90',
+    diyCostHi: '₹70',
+    difficulty: 'Intermediate',
+    viralHook: 'The wall socket gives AC but your phone needs DC. Where does it change?',
+    viralHookHi: 'दीवार से AC आती है पर फोन को DC चाहिए। बीच में बदलता कौन है?',
+    description:
+      'Watch AC become DC in slow motion! Four diodes flip the negative half of the wave, and a capacitor fills the gaps to give a steady supply of about 5V. Switch the capacitor off and the LED starts flickering.',
+    descriptionHi:
+      'AC को DC बनते हुए स्लो मोशन में देखें! चार डायोड लहर के उल्टे हिस्से को सीधा करते हैं और कैपेसिटर बीच के गड्ढे भरकर लगभग 5V की स्थिर सप्लाई देता है। कैपेसिटर हटाते ही LED टिमटिमाने लगती है।',
+    howItWorks:
+      'Whichever way the AC pushes, two of the four diodes conduct, so current always leaves the bridge in the same direction. The capacitor charges at each peak and feeds the load between peaks. Real mains is 50Hz, too fast to see, so here it runs at 2Hz with a proportionally larger capacitor. A real charger also has a high-speed transformer stage and a regulator chip that holds exactly 5V.',
+    howItWorksHi:
+      'AC किसी भी दिशा में धक्का दे, चार में से दो डायोड चालू रहते हैं, इसलिए ब्रिज से करंट हमेशा एक ही दिशा में निकलता है। कैपेसिटर हर पीक पर चार्ज होता है और पीक के बीच लोड को करंट देता है। असली बिजली 50Hz की होती है जो आँख से नहीं दिखती, इसलिए यहाँ 2Hz और उसी अनुपात में बड़ा कैपेसिटर है। असली चार्जर में हाई-स्पीड ट्रांसफॉर्मर और ठीक 5V रखने वाली रेगुलेटर चिप भी होती है।',
+    componentsList: ['1x Low-Voltage AC Source', '4x 1N4007 Diode (Bridge)', '1x Smoothing Capacitor', '1x Switch', '1x 330Ω Resistor', '1x Green LED'],
+    componentsListHi: ['1x लो-वोल्टेज AC सोर्स', '4x 1N4007 डायोड (ब्रिज)', '1x स्मूदिंग कैपेसिटर', '1x स्विच', '1x 330Ω रेसिस्टर', '1x ग्रीन LED'],
+    realParts: [
+      { name: '6V AC Adapter', spec: 'Sealed and isolated, 6V AC output (gives about 7V DC)', qty: '1x', role: 'Safe low-voltage AC source' },
+      { name: '1N4007 Diodes', spec: '1A 1000V', qty: '4x', role: 'Bridge rectifier' },
+      { name: 'Electrolytic Capacitor', spec: '1000µF 25V (enough at 50Hz)', qty: '1x', role: 'Smooths the pulses' },
+      { name: 'Toggle Switch', spec: 'SPST', qty: '1x', role: 'Connects the capacitor' },
+      { name: 'Green LED + 330Ω', spec: '5mm + 1/4W', qty: '1x ea', role: 'Phone (load)' },
+    ],
+    assemblySteps: [
+      'Build the bridge: join two diode cathodes (silver bands) for DC (+), and two anodes for DC (-).',
+      'Connect the two AC wires to the two remaining corners of the bridge.',
+      'Connect DC (+) -> 330Ω -> LED -> DC (-).',
+      'Connect the capacitor through the switch across DC (+) and DC (-). The striped leg must go to DC (-).',
+      'Measure DC (+) with the oscilloscope, with the capacitor switched off and then on.',
+    ],
+    assemblyStepsHi: [
+      'ब्रिज बनाएँ: दो डायोड के कैथोड (सिल्वर बैंड) जोड़कर DC (+), और दो के एनोड जोड़कर DC (-) बनाएँ।',
+      'AC के दोनों तार ब्रिज के बचे हुए दो कोनों से जोड़ें।',
+      'DC (+) -> 330Ω -> LED -> DC (-) जोड़ें।',
+      'कैपेसिटर को स्विच से होते हुए DC (+) और DC (-) के बीच लगाएँ। पट्टी वाली टांग DC (-) की तरफ होनी चाहिए।',
+      'ऑसिलोस्कोप से DC (+) देखें, पहले कैपेसिटर बंद करके और फिर चालू करके।',
+    ],
+    safetyWarning:
+      'DANGER: Never open a real phone charger; its capacitor can hold over 300V even when unplugged. Build this only with a sealed low-voltage AC adapter. Connect the capacitor the right way round, or it can burst.',
+    safetyWarningHi:
+      'खतरा: असली मोबाइल चार्जर कभी न खोलें; प्लग निकालने के बाद भी उसके कैपेसिटर में 300V से ज़्यादा रह सकता है। इसे केवल सीलबंद लो-वोल्टेज AC एडाप्टर से बनाएँ। कैपेसिटर सही दिशा में लगाएँ, वरना वह फट सकता है।',
+    controls: [
+      { kind: 'toggle', targetId: 'sw_cap', label: 'Smoothing capacitor', labelHi: 'स्मूदिंग कैपेसिटर' },
+    ],
+    targetComponentId: 'sw_cap',
+    components: [
+      { id: 'ac1', type: 'ac_source', x: -11, y: 0, rotation: 90, properties: { voltage: 7.0, frequency: 2, waveType: 'sine', label: 'AC Input (slow motion)' } },
+      { id: 'd1', type: 'diode', x: -5, y: -4, rotation: 270, properties: { label: 'D1' } },
+      { id: 'd2', type: 'diode', x: -1, y: -4, rotation: 270, properties: { label: 'D2' } },
+      { id: 'd3', type: 'diode', x: -5, y: 3, rotation: 270, properties: { label: 'D3' } },
+      { id: 'd4', type: 'diode', x: -1, y: 3, rotation: 270, properties: { label: 'D4' } },
+      { id: 'sw_cap', type: 'switch', x: 4, y: -3, rotation: 90, properties: { closed: true, label: 'Capacitor Switch' } },
+      { id: 'c1', type: 'capacitor', x: 4, y: 2, rotation: 90, properties: { capacitance: 0.01, label: 'Smoothing Capacitor' } },
+      { id: 'r_load', type: 'resistor', x: 9, y: -3, rotation: 90, properties: { resistance: 330, label: '330Ω Limiter' } },
+      { id: 'led_phone', type: 'led', x: 9, y: 2, rotation: 90, properties: { color: 'green', label: 'Phone Charging' } },
+      { id: 'gnd1', type: 'ground', x: 4, y: 7, rotation: 0, properties: {} },
+    ],
+    wires: [
+      { id: 'w1', fromPinId: 'ac1:pos', toPinId: 'd1:anode', color: '#06b6d4', current: 0 },
+      { id: 'w2', fromPinId: 'd1:anode', toPinId: 'd3:cathode', color: '#06b6d4', current: 0 },
+      { id: 'w3', fromPinId: 'ac1:neg', toPinId: 'd2:anode', color: '#a855f7', current: 0 },
+      { id: 'w4', fromPinId: 'd2:anode', toPinId: 'd4:cathode', color: '#a855f7', current: 0 },
+      { id: 'w5', fromPinId: 'd1:cathode', toPinId: 'd2:cathode', color: '#ef4444', current: 0 },
+      { id: 'w6', fromPinId: 'd3:anode', toPinId: 'd4:anode', color: '#64748b', current: 0 },
+      { id: 'w7', fromPinId: 'd2:cathode', toPinId: 'sw_cap:p1', color: '#ef4444', current: 0 },
+      { id: 'w8', fromPinId: 'sw_cap:p2', toPinId: 'c1:pos', color: '#ef4444', current: 0 },
+      { id: 'w9', fromPinId: 'c1:neg', toPinId: 'd4:anode', color: '#64748b', current: 0 },
+      { id: 'w10', fromPinId: 'd2:cathode', toPinId: 'r_load:p1', color: '#ef4444', current: 0 },
+      { id: 'w11', fromPinId: 'r_load:p2', toPinId: 'led_phone:anode', color: '#22c55e', current: 0 },
+      { id: 'w12', fromPinId: 'led_phone:cathode', toPinId: 'd4:anode', color: '#64748b', current: 0 },
+      { id: 'w13', fromPinId: 'd4:anode', toPinId: 'gnd1:gnd', color: '#64748b', current: 0 },
+    ],
+  },
+
+  // --------------------------------------------------------------------------
+  // Smart Irrigation: soil moisture sensor + Darlington pair + relay pump
+  // --------------------------------------------------------------------------
+  {
+    id: 'soil-moisture-pump',
+    name: 'Smart Farm: Automatic Water Pump',
+    nameHi: 'स्मार्ट खेत: मिट्टी सूखी तो पंप चालू',
+    category: 'gadgets',
+    isPro: true,
+    packId: SENSORS_PACK_ID,
+    badge: 'NEW',
+    badgeHi: 'नया',
+    diyCost: '$1.90',
+    diyCostHi: '₹150',
+    difficulty: 'Advanced',
+    viralHook: 'A field that waters itself when it gets thirsty!',
+    viralHookHi: 'ऐसा खेत जो प्यास लगते ही खुद पानी पी ले!',
+    description:
+      'Two probes in the soil sense moisture. When the soil dries out the pump starts by itself, and when it is wet enough the pump stops, saving both water and electricity.',
+    descriptionHi:
+      'मिट्टी में लगे दो प्रोब नमी महसूस करते हैं। मिट्टी सूखते ही पंप अपने आप चालू होता है और पर्याप्त गीली होते ही बंद हो जाता है, जिससे पानी और बिजली दोनों बचते हैं।',
+    howItWorks:
+      'Wet soil conducts well, so it pulls the transistor base down to GND and the pump stays off. Dry soil has high resistance, so the 47kΩ resistor lifts the base above about 1.3V and two transistors (a Darlington pair) switch on the relay and pump. The pair is needed because the sensor current is far too small to drive a relay directly.',
+    howItWorksHi:
+      'गीली मिट्टी में करंट आसानी से बहता है, इसलिए वह ट्रांजिस्टर के बेस को GND की तरफ खींचे रखती है और पंप बंद रहता है। सूखी मिट्टी का रेसिस्टेंस ज़्यादा होता है, तब 47kΩ रेसिस्टर बेस को लगभग 1.3V से ऊपर उठा देता है और दो ट्रांजिस्टर (डार्लिंगटन जोड़ी) रिले और पंप चालू कर देते हैं। जोड़ी इसलिए चाहिए क्योंकि सेंसर का करंट सीधे रिले चलाने के लिए बहुत कम है।',
+    componentsList: ['1x 9V DC Supply', '1x Soil Probe (modelled by a potentiometer)', '1x 47kΩ Resistor', '2x 2N2222 NPN Transistor', '1x 9V SPDT Relay', '1x 1N4007 Flyback Diode', '1x DC Pump Motor', '1x 330Ω Resistor', '1x Blue LED'],
+    componentsListHi: ['1x 9V DC सप्लाई', '1x मिट्टी प्रोब (यहाँ पोटेंशियोमीटर)', '1x 47kΩ रेसिस्टर', '2x 2N2222 NPN ट्रांजिस्टर', '1x 9V SPDT रिले', '1x 1N4007 फ्लाईबैक डायोड', '1x DC पंप मोटर', '1x 330Ω रेसिस्टर', '1x ब्लू LED'],
+    realParts: [
+      { name: 'Soil Probes', spec: '2 stainless steel rods, about 3cm apart', qty: '1 set', role: 'Senses soil moisture' },
+      { name: '47kΩ Resistor', spec: '1/4W (use a 100kΩ preset to tune)', qty: '1x', role: 'Sets the dry/wet switching point' },
+      { name: '2N2222 / BC547 NPN', spec: 'TO-92', qty: '2x', role: 'Darlington amplifier' },
+      { name: 'SPDT Relay', spec: '9V DC coil (SRD-09VDC-SL-C)', qty: '1x', role: 'Switches the pump' },
+      { name: '1N4007 Diode', spec: '1A 1000V', qty: '1x', role: 'Absorbs the coil voltage spike' },
+      { name: 'Mini DC Pump', spec: '6–9V, about 0.2A', qty: '1x', role: 'Waters the plant' },
+      { name: 'Blue LED + 330Ω', spec: '5mm + 1/4W', qty: '1x ea', role: 'Pump running indicator' },
+      { name: '9V DC Adapter', spec: 'Sealed, ≥1A', qty: '1x', role: 'Power supply' },
+    ],
+    assemblySteps: [
+      'Wire +9V -> 47kΩ -> base of Q1. Connect one soil probe to the same base and the other probe to GND.',
+      'Make the Darlington pair: Q1 emitter to Q2 base, both collectors together, Q2 emitter to GND.',
+      'Connect relay Coil1 to +9V and Coil2 to the collectors. Add the 1N4007 across the coil, silver band to +9V.',
+      'Wire +9V to relay COM, and relay NO to the pump and to the 330Ω + blue LED. Return both to GND.',
+      'Test with dry and then wet soil in a pot. Every soil is different, so adjust the 47kΩ value to set the switching point.',
+    ],
+    assemblyStepsHi: [
+      '+9V -> 47kΩ -> Q1 का बेस जोड़ें। एक मिट्टी प्रोब इसी बेस से और दूसरा GND से जोड़ें।',
+      'डार्लिंगटन जोड़ी बनाएँ: Q1 का एमिटर Q2 के बेस से, दोनों कलेक्टर आपस में, और Q2 का एमिटर GND से जोड़ें।',
+      'रिले कॉइल1 को +9V और कॉइल2 को कलेक्टरों से जोड़ें। कॉइल के पार 1N4007 लगाएँ, सिल्वर बैंड +9V की तरफ।',
+      '+9V को रिले COM से, और रिले NO को पंप तथा 330Ω + ब्लू LED से जोड़ें। दोनों का दूसरा सिरा GND पर।',
+      'गमले में पहले सूखी, फिर गीली मिट्टी से टेस्ट करें। हर मिट्टी अलग होती है, इसलिए सही सीमा के लिए 47kΩ की वैल्यू बदलकर देखें।',
+    ],
+    safetyWarning:
+      'WATER + ELECTRICITY: Use only a sealed low-voltage DC supply and pump, and keep the breadboard away from water. Never use this breadboard circuit to switch a 230V farm pump.',
+    safetyWarningHi:
+      'पानी और बिजली: केवल सीलबंद लो-वोल्टेज DC सप्लाई और पंप इस्तेमाल करें और ब्रेडबोर्ड को पानी से दूर रखें। इस सर्किट से कभी भी 230V का खेत वाला पंप न चलाएँ।',
+    controls: [
+      { kind: 'slider', targetId: 'soil1', label: 'Soil moisture', labelHi: 'मिट्टी की नमी', onLabel: 'WET', onLabelHi: 'गीली', offLabel: 'DRY', offLabelHi: 'सूखी', threshold: 0.47 },
+    ],
+    targetComponentId: 'soil1',
+    components: [
+      { id: 'bat1', type: 'battery', x: -12, y: 0, rotation: 90, properties: { voltage: 9.0, label: '9V DC Supply' } },
+      { id: 'r_bias', type: 'resistor', x: -7, y: -3, rotation: 90, properties: { resistance: 47000, label: '47kΩ Bias' } },
+      { id: 'soil1', type: 'potentiometer', x: -7, y: 4, rotation: 0, properties: { resistance: 15000, sliderValue: 0.15, label: 'Soil Probe (moisture)' } },
+      { id: 'q1', type: 'transistor_npn', x: -3, y: 1, rotation: 0, properties: { label: '2N2222 Sense' } },
+      { id: 'q2', type: 'transistor_npn', x: 0, y: 4, rotation: 0, properties: { label: '2N2222 Driver' } },
+      { id: 'd_fly', type: 'diode', x: 1, y: -3, rotation: 270, properties: { label: '1N4007 Flyback' } },
+      { id: 'rly1', type: 'relay', x: 6, y: -2, rotation: 0, properties: { label: 'Pump Relay' } },
+      { id: 'motor_pump', type: 'dc_motor', x: 11, y: 3, rotation: 90, properties: { resistance: 40, label: 'Water Pump' } },
+      { id: 'r_led', type: 'resistor', x: 7, y: 3, rotation: 90, properties: { resistance: 330, label: '330Ω Limiter' } },
+      { id: 'led_pump', type: 'led', x: 7, y: 7, rotation: 90, properties: { color: 'blue', label: 'Pump ON' } },
+      { id: 'gnd1', type: 'ground', x: -12, y: 8, rotation: 0, properties: {} },
+    ],
+    wires: [
+      { id: 'w1', fromPinId: 'bat1:pos', toPinId: 'r_bias:p1', color: '#ef4444', current: 0 },
+      { id: 'w2', fromPinId: 'r_bias:p2', toPinId: 'soil1:w', color: '#38bdf8', current: 0 },
+      { id: 'w3', fromPinId: 'soil1:b', toPinId: 'bat1:neg', color: '#64748b', current: 0 },
+      { id: 'w4', fromPinId: 'r_bias:p2', toPinId: 'q1:b', color: '#38bdf8', current: 0 },
+      { id: 'w5', fromPinId: 'q1:e', toPinId: 'q2:b', color: '#38bdf8', current: 0 },
+      { id: 'w6', fromPinId: 'q1:c', toPinId: 'q2:c', color: '#f59e0b', current: 0 },
+      { id: 'w7', fromPinId: 'q2:e', toPinId: 'bat1:neg', color: '#64748b', current: 0 },
+      { id: 'w8', fromPinId: 'bat1:pos', toPinId: 'rly1:coil1', color: '#ef4444', current: 0 },
+      { id: 'w9', fromPinId: 'rly1:coil2', toPinId: 'q2:c', color: '#f59e0b', current: 0 },
+      { id: 'w10', fromPinId: 'd_fly:cathode', toPinId: 'rly1:coil1', color: '#ef4444', current: 0 },
+      { id: 'w11', fromPinId: 'd_fly:anode', toPinId: 'rly1:coil2', color: '#f59e0b', current: 0 },
+      { id: 'w12', fromPinId: 'bat1:pos', toPinId: 'rly1:com', color: '#ef4444', current: 0 },
+      { id: 'w13', fromPinId: 'rly1:no', toPinId: 'motor_pump:pos', color: '#22c55e', current: 0 },
+      { id: 'w14', fromPinId: 'motor_pump:neg', toPinId: 'bat1:neg', color: '#64748b', current: 0 },
+      { id: 'w15', fromPinId: 'rly1:no', toPinId: 'r_led:p1', color: '#22c55e', current: 0 },
+      { id: 'w16', fromPinId: 'r_led:p2', toPinId: 'led_pump:anode', color: '#22c55e', current: 0 },
+      { id: 'w17', fromPinId: 'led_pump:cathode', toPinId: 'bat1:neg', color: '#64748b', current: 0 },
+      { id: 'w18', fromPinId: 'bat1:neg', toPinId: 'gnd1:gnd', color: '#64748b', current: 0 },
     ],
   },
 ];

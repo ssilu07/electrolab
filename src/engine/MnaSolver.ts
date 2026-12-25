@@ -94,6 +94,16 @@ function solveLinearSystem(A: number[][], b: number[]): number[] | null {
   return x;
 }
 
+// NPN transistor model: base-emitter junction plus a collector current of
+// beta * Ib, limited by the saturation resistance.
+type BjtRegion = 'off' | 'active' | 'saturated';
+const BJT_VBE_ON = 0.65;
+const BJT_R_BE = 20;
+const BJT_BETA = 100;
+const BJT_R_SAT = 1;
+const BJT_G_OFF = 1e-9;
+const BJT_MAX_ITERATIONS = 40;
+
 export interface SolverOptions {
   dt?: number; // Timestep in seconds (e.g. 0.001)
   subSteps?: number; // Number of sub-steps per frame
@@ -107,6 +117,8 @@ export class MnaCircuitSolver {
   private capacitorVoltages: Map<string, number> = new Map();
   private inductorCurrents: Map<string, number> = new Map();
   private timerStates: Map<string, { latch: boolean }> = new Map();
+  private timerRisingEdges: Map<string, number[]> = new Map();
+  private bjtRegions: Map<string, BjtRegion> = new Map();
   private blownComponents: Set<string> = new Set();
   private blownReasons: Map<string, string> = new Map();
 
@@ -115,6 +127,8 @@ export class MnaCircuitSolver {
     this.capacitorVoltages.clear();
     this.inductorCurrents.clear();
     this.timerStates.clear();
+    this.timerRisingEdges.clear();
+    this.bjtRegions.clear();
     this.blownComponents.clear();
     this.blownReasons.clear();
   }
@@ -143,6 +157,7 @@ export class MnaCircuitSolver {
       totalCurrent: 0,
       totalPower: 0,
       activeNodeCount: 0,
+      timerFrequencies: new Map(),
       simTime: this.simTime,
     };
 
@@ -276,8 +291,8 @@ export class MnaCircuitSolver {
     }
 
     const numEq = solveNodeCount + vSources.length;
-    const A: number[][] = Array.from({ length: numEq }, () => new Array(numEq).fill(0));
-    const b: number[] = new Array(numEq).fill(0);
+    let A: number[][] = Array.from({ length: numEq }, () => new Array(numEq).fill(0));
+    let b: number[] = new Array(numEq).fill(0);
 
     const getNodeIdx = (n: number) => n - startNode;
 
@@ -387,7 +402,8 @@ export class MnaCircuitSolver {
           const geq = c / dt;
           const vPrev = this.capacitorVoltages.get(comp.id) ?? 0;
           stampConductance(n1, n2, geq);
-          stampCurrentSource(n1, n2, geq * vPrev);
+          // Backward Euler: i = geq * (v - vPrev), so the history term feeds back into pos
+          stampCurrentSource(n2, n1, geq * vPrev);
           break;
         }
 
@@ -415,21 +431,6 @@ export class MnaCircuitSolver {
             stampCurrentSource(nK, nA, vf / rOn);
           } else {
             stampConductance(nA, nK, 1e-8);
-          }
-          break;
-        }
-
-        case 'transistor_npn': {
-          const nB = pinToNode.get(`${comp.id}:b`) ?? 0;
-          const nC = pinToNode.get(`${comp.id}:c`) ?? 0;
-          const nE = pinToNode.get(`${comp.id}:e`) ?? 0;
-          const vbe = (this.capacitorVoltages.get(`${comp.id}:vbe`) ?? 0);
-          if (vbe > 0.65) {
-            stampConductance(nB, nE, 1 / 50);
-            stampConductance(nC, nE, 1 / 1.0);
-          } else {
-            stampConductance(nB, nE, 1e-9);
-            stampConductance(nC, nE, 1e-9);
           }
           break;
         }
@@ -537,6 +538,7 @@ export class MnaCircuitSolver {
             this.timerStates.set(comp.id, timerState);
           }
 
+          const wasHigh = timerState.latch;
           const thresLevel = (2 / 3) * Math.max(1, vVcc);
           const trigLevel = (1 / 3) * Math.max(1, vVcc);
 
@@ -551,6 +553,10 @@ export class MnaCircuitSolver {
           }
 
           const isHigh = timerState.latch;
+          if (isHigh && !wasHigh) {
+            const edges = this.timerRisingEdges.get(comp.id) ?? [];
+            this.timerRisingEdges.set(comp.id, [...edges, this.simTime].slice(-3));
+          }
           comp.properties.logicOutputHigh = isHigh;
 
           const outV = isHigh ? Math.max(0, vVcc - 1.2) : 0.1;
@@ -592,7 +598,81 @@ export class MnaCircuitSolver {
       A[i][i] += 1e-9;
     }
 
-    const solution = solveLinearSystem(A, b) || new Array(numEq).fill(0);
+    // Transistors are solved to a consistent operating region within the timestep.
+    // Carrying the region over from the previous step's voltages makes them chatter.
+    const bjts = components
+      .filter((c) => c.type === 'transistor_npn' && !this.blownComponents.has(c.id))
+      .map((c) => ({
+        id: c.id,
+        nB: pinToNode.get(`${c.id}:b`) ?? 0,
+        nC: pinToNode.get(`${c.id}:c`) ?? 0,
+        nE: pinToNode.get(`${c.id}:e`) ?? 0,
+        region: this.bjtRegions.get(c.id) ?? ('off' as BjtRegion),
+      }));
+
+    let solution: number[];
+    if (bjts.length === 0) {
+      solution = solveLinearSystem(A, b) || new Array(numEq).fill(0);
+    } else {
+      const baseA = A;
+      const baseB = b;
+      const addToMatrix = (row: number, col: number, g: number) => {
+        if (row >= startNode && col >= startNode) A[getNodeIdx(row)][getNodeIdx(col)] += g;
+      };
+
+      for (let iteration = 1; ; iteration++) {
+        A = baseA.map((row) => row.slice());
+        b = baseB.slice();
+
+        for (const q of bjts) {
+          if (q.region === 'off') {
+            stampConductance(q.nB, q.nE, BJT_G_OFF);
+            stampConductance(q.nC, q.nE, BJT_G_OFF);
+            continue;
+          }
+          stampConductance(q.nB, q.nE, 1 / BJT_R_BE);
+          stampCurrentSource(q.nE, q.nB, BJT_VBE_ON / BJT_R_BE);
+          if (q.region === 'saturated') {
+            stampConductance(q.nC, q.nE, 1 / BJT_R_SAT);
+          } else {
+            // Ic = gm * (Vbe - Vbe_on), flowing from collector to emitter
+            const gm = BJT_BETA / BJT_R_BE;
+            addToMatrix(q.nC, q.nB, gm);
+            addToMatrix(q.nC, q.nE, -gm);
+            addToMatrix(q.nE, q.nB, -gm);
+            addToMatrix(q.nE, q.nE, gm);
+            stampCurrentSource(q.nE, q.nC, gm * BJT_VBE_ON);
+          }
+        }
+
+        solution = solveLinearSystem(A, b) || new Array(numEq).fill(0);
+        const voltageAt = (n: number) => (n >= startNode ? solution[getNodeIdx(n)] ?? 0 : 0);
+
+        let changed = false;
+        for (const q of bjts) {
+          const vbe = voltageAt(q.nB) - voltageAt(q.nE);
+          const vce = voltageAt(q.nC) - voltageAt(q.nE);
+          const isOn = vbe > BJT_VBE_ON;
+          const maxIc = (BJT_BETA * (vbe - BJT_VBE_ON)) / BJT_R_BE;
+          const canSaturate = isOn && vce / BJT_R_SAT < maxIc;
+          // Always pass through 'active': jumping straight between off and saturated can cycle
+          // forever when the true answer is barely on (e.g. the second half of a Darlington pair)
+          let next: BjtRegion;
+          if (q.region === 'off') next = isOn ? 'active' : 'off';
+          else if (q.region === 'active') next = !isOn ? 'off' : canSaturate ? 'saturated' : 'active';
+          else next = canSaturate ? 'saturated' : 'active';
+          if (next !== q.region) {
+            q.region = next;
+            changed = true;
+            // Switch one device at a time if switching them together keeps cycling
+            if (iteration > BJT_MAX_ITERATIONS / 2) break;
+          }
+        }
+        if (!changed || iteration >= BJT_MAX_ITERATIONS) break;
+      }
+
+      for (const q of bjts) this.bjtRegions.set(q.id, q.region);
+    }
 
     const nodeVoltages = new Map<number, number>();
     nodeVoltages.set(0, 0);
@@ -793,10 +873,6 @@ export class MnaCircuitSolver {
         this.capacitorVoltages.set(`${comp.id}:trig`, pinVoltages.get(`${comp.id}:trig`) ?? 0);
         this.capacitorVoltages.set(`${comp.id}:thres`, pinVoltages.get(`${comp.id}:thres`) ?? 0);
         this.capacitorVoltages.set(`${comp.id}:rst`, pinVoltages.get(`${comp.id}:rst`) ?? 0);
-      } else if (comp.type === 'transistor_npn') {
-        const vb = pinVoltages.get(`${comp.id}:b`) ?? 0;
-        const ve = pinVoltages.get(`${comp.id}:e`) ?? 0;
-        this.capacitorVoltages.set(`${comp.id}:vbe`, vb - ve);
       } else if (comp.type.startsWith('gate_')) {
         if (comp.type === 'gate_not') {
           this.capacitorVoltages.set(`${comp.id}:in`, pinVoltages.get(`${comp.id}:in`) ?? 0);
@@ -824,6 +900,18 @@ export class MnaCircuitSolver {
       }
     }
 
+    // 555 output frequency, reported only while the timer keeps producing regular cycles
+    const timerFrequencies = new Map<string, number>();
+    for (const comp of components) {
+      if (comp.type !== 'timer_555') continue;
+      const edges = this.timerRisingEdges.get(comp.id) ?? [];
+      if (edges.length < 3) continue;
+      const period = (edges[2] - edges[0]) / 2;
+      if (period > 0 && this.simTime - edges[2] <= period * 1.5) {
+        timerFrequencies.set(comp.id, 1 / period);
+      }
+    }
+
     let oscV = 0;
     if (options.oscilloscopeProbePinId) {
       const probeV = pinVoltages.get(options.oscilloscopeProbePinId) ?? 0;
@@ -848,6 +936,7 @@ export class MnaCircuitSolver {
       totalCurrent,
       totalPower,
       activeNodeCount: totalNodes,
+      timerFrequencies,
       simTime: this.simTime,
     };
   }
@@ -859,5 +948,8 @@ export class MnaCircuitSolver {
   public repairComponent(id: string): void {
     this.blownComponents.delete(id);
     this.blownReasons.delete(id);
+    // A replaced capacitor starts discharged, otherwise it would explode again at once
+    this.capacitorVoltages.delete(id);
+    this.capacitorVoltages.delete(`${id}:prev`);
   }
 }

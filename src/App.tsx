@@ -123,19 +123,32 @@ const CyberGlassLoader: React.FC<{ label?: string; overlay?: boolean }> = ({
 function getResponsiveCamera(
   isTutorial = false,
   comps?: CircuitComponent[],
-  gridSize: number = 24
+  gridSize: number = 24,
+  avoidPanel = false // keep the circuit clear of the open real-experiment panel
 ): { pan: { x: number; y: number }; zoom: number } {
   const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const h = typeof window !== 'undefined' ? window.innerHeight : 800;
   const isMobile = w < 640;
 
-  const leftPad = isMobile ? 20 : 40;
+  let leftPad = isMobile ? 20 : 40;
   const rightPad = isMobile ? 68 : 84;
-  const topPad = isMobile ? 110 : 90;
-  const bottomPad = isMobile ? (isTutorial ? 220 : 270) : 180;
+  let topPad = isMobile ? 110 : 90;
+  let bottomPad = isMobile ? (isTutorial ? 220 : 270) : 180;
+
+  const panel = avoidPanel ? document.querySelector('[data-real-env-panel]')?.getBoundingClientRect() : undefined;
+  if (panel) {
+    if (isMobile) {
+      leftPad = 8;
+      topPad = panel.bottom + 8;
+      bottomPad +=
+        parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ad-banner-height')) || 0;
+    } else if (w >= 1024) {
+      leftPad = panel.right + 16;
+    }
+  }
 
   const availW = Math.max(120, w - leftPad - rightPad);
-  const availH = Math.max(120, h - topPad - bottomPad);
+  const availH = Math.max(panel ? 80 : 120, h - topPad - bottomPad);
   const safeCenterX = leftPad + availW / 2;
   const safeCenterY = topPad + availH / 2;
 
@@ -168,7 +181,7 @@ function getResponsiveCamera(
     const bboxCenterY = (minY + maxY) / 2;
 
     const maxZoom = isMobile ? (isTutorial ? 1.05 : 1.0) : isTutorial ? 1.25 : 1.18;
-    const fitZoom = Math.max(0.42, Math.min(maxZoom, Math.min(availW / bboxW, availH / bboxH)));
+    const fitZoom = Math.max(panel ? 0.3 : 0.42, Math.min(maxZoom, Math.min(availW / bboxW, availH / bboxH)));
 
     return {
       zoom: Number(fitZoom.toFixed(3)),
@@ -389,6 +402,7 @@ export function App() {
     totalCurrent: 0,
     totalPower: 0,
     activeNodeCount: 0,
+    timerFrequencies: new Map(),
     simTime: 0,
   });
 
@@ -865,6 +879,28 @@ export function App() {
     [addToast]
   );
 
+  // Fit a real experiment beside its panel, and refit when the panel changes size
+  // (until the user moves the camera themselves).
+  const cameraRef = useRef({ pan, zoom });
+  useEffect(() => {
+    cameraRef.current = { pan, zoom };
+  }, [pan, zoom]);
+
+  useEffect(() => {
+    const panel = document.querySelector('[data-real-env-panel]');
+    if (!activeRealExperiment || viewMode === '3d' || !panel) return;
+    let fitted: { pan: { x: number; y: number }; zoom: number } | null = null;
+    const observer = new ResizeObserver(() => {
+      const now = cameraRef.current;
+      if (fitted && (now.pan !== fitted.pan || now.zoom !== fitted.zoom)) return;
+      fitted = getResponsiveCamera(false, componentsRef.current, gridSize, true);
+      setPan(fitted.pan);
+      setZoom(fitted.zoom);
+    });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [activeRealExperiment, viewMode, gridSize]);
+
   const handleUpdateComponentProperty = useCallback(
     (compId: string, updates: Partial<CircuitComponent['properties']>) => {
       setComponents((prev) =>
@@ -902,7 +938,7 @@ export function App() {
     if (screen === 'circuit') {
       setViewMode('workbench');
       setGameMode('sandbox');
-      const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize);
+      const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize, true);
       setPan(cam.pan);
       setZoom(cam.zoom);
     } else if (screen === '3d') {
@@ -2273,7 +2309,7 @@ export function App() {
             onClick={() => {
               soundFX.playClick();
               NativeBridge.haptic('light');
-              const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize);
+              const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize, true);
               setPan(cam.pan);
               setZoom(cam.zoom);
             }}
@@ -2473,7 +2509,7 @@ export function App() {
 
       {/* Floating Zoom & Pan Controls (Below right toolbar on Mobile / Bottom Right on Desktop — zero banner or drawer overlap) */}
       {viewMode !== '3d' && activeScreen !== 'instruments' && (
-        <div className="fixed top-[288px] right-3 flex-col md:top-auto md:bottom-[calc(var(--ad-banner-height,0px)+18px)] md:right-4 md:flex-row z-20 flex items-center gap-1.5 glass-panel p-1 rounded-2xl shadow-xl transition-[bottom] duration-200">
+        <div className="fixed top-[376px] right-3 flex-col max-md:[@media(max-height:760px)]:hidden md:top-auto md:bottom-[calc(var(--ad-banner-height,0px)+18px)] md:right-4 md:flex-row z-20 flex items-center gap-1.5 glass-panel p-1 rounded-2xl shadow-xl transition-[bottom] duration-200">
           <button
             onClick={() => setZoom((prev) => Math.min(2.5, prev * 1.15))}
             className="p-1.5 glass-button rounded-xl text-slate-300 transition"
@@ -2490,7 +2526,7 @@ export function App() {
           </button>
           <button
             onClick={() => {
-              const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize);
+              const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize, true);
               setZoom(cam.zoom);
               setPan(cam.pan);
             }}
@@ -2658,6 +2694,7 @@ export function App() {
           components={components}
           simulation={simResult}
           onUpdateComponentProperty={handleUpdateComponentProperty}
+          onRepairComponent={handleRepairComponent}
           onClose={() => setActiveRealExperiment(null)}
         />
       )}

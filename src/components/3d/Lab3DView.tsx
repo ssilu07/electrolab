@@ -13,8 +13,10 @@ import { getComponentPins } from '../../engine/ComponentRegistry';
 import {
   buildComponent3D,
   buildWire3D,
+  createJumperCurve,
   updateComponent3DSimState,
   updateWire3DSimState,
+  WIRE_PLUG_TOP_Y,
 } from './models3d';
 import { gameProgressService, getBoardThemeConfig } from '../../services/gameProgressService';
 import { soundFX } from '../../audio/SoundFX';
@@ -879,8 +881,12 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       scene.fog = null;
       renderer.renderLists?.dispose();
       renderer.dispose();
-      // Immediately release Chromium/Android WebGL context & GPU driver buffers
-      renderer.forceContextLoss();
+      // Release the WebGL context & GPU driver buffers once the canvas has really left the page.
+      // If the effect just re-runs (StrictMode, perfTier change), the next renderer reuses this
+      // canvas and its context, so losing it here would crash the 3D view.
+      setTimeout(() => {
+        if (!canvas.isConnected) renderer.forceContextLoss();
+      }, 0);
       compMeshMapRef.current.clear();
       wireMeshMapRef.current.clear();
       motorRotorsRef.current = [];
@@ -1419,14 +1425,11 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       }
       if (!endPos) return;
 
-      const dist = startPos.distanceTo(endPos);
-      const mid = new THREE.Vector3(
-        (startPos.x + endPos.x) / 2,
-        Math.min(3.8, 0.75 + dist * 0.25),
-        (startPos.z + endPos.z) / 2
+      const curve = createJumperCurve(
+        { x: startPos.x, y: startPos.z },
+        { x: endPos.x, y: endPos.z }
       );
-      const curve = new THREE.QuadraticBezierCurve3(startPos, mid, endPos);
-      const tubeGeo = new THREE.TubeGeometry(curve, 24, 0.08, 8, false);
+      const tubeGeo = new THREE.TubeGeometry(curve, 28, 0.08, 8, false);
       const isSnapped = Boolean(snapped);
       const tubeMat = new THREE.MeshStandardMaterial({
         color: isSnapped ? 0x34d399 : 0x38bdf8,
@@ -1439,10 +1442,10 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
 
       // Glowing tip plug at cursor/target
       const tipMesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.14, 0.16, 0.34, 12),
+        new THREE.CylinderGeometry(0.1, 0.17, WIRE_PLUG_TOP_Y - 0.1, 12),
         tubeMat
       );
-      tipMesh.position.set(endPos.x, 0.22, endPos.z);
+      tipMesh.position.set(endPos.x, (WIRE_PLUG_TOP_Y + 0.1) / 2, endPos.z);
       group.add(tipMesh);
 
       if (isSnapped) {

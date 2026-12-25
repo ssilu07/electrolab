@@ -1044,15 +1044,81 @@ function getWireStyleMaterialProps(
       };
     default:
       return {
+        // Matte-satin PVC insulation
         color: baseHex,
         emissive: 0x000000,
         emissiveIntensity: 0,
-        metalness: 0.15,
-        roughness: 0.35,
+        metalness: 0,
+        roughness: 0.42,
         animatedMode: 'none',
       };
   }
 }
+
+/** Height where the cable leaves the top of a jumper plug's strain relief */
+export const WIRE_PLUG_TOP_Y = 0.86;
+
+/**
+ * Path of a flexible jumper cable: it leaves each plug vertically, bends over and
+ * relaxes toward the other end. `seed` adds a small, stable sideways lean so that
+ * parallel wires don't look like identical copies.
+ */
+export function createJumperCurve(
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  seed = ''
+): THREE.CubicBezierCurve3 {
+  const dx = to.x - from.x;
+  const dz = to.y - from.y;
+  const dist = Math.hypot(dx, dz);
+
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  const r1 = seed ? ((hash >>> 0) % 101) / 50 - 1 : 0; // -1..1
+  const r2 = seed ? (((hash >>> 0) * 7 + 37) % 101) / 50 - 1 : 0;
+
+  const inv = dist > 0.001 ? 1 / dist : 0;
+  const sideX = -dz * inv;
+  const sideZ = dx * inv;
+  const lean = Math.min(0.9, dist * 0.09);
+  const lift = Math.min(2.6, 0.7 + dist * 0.2);
+  const reach = 0.12; // small forward reach keeps the exit from the plug near vertical
+
+  return new THREE.CubicBezierCurve3(
+    new THREE.Vector3(from.x, WIRE_PLUG_TOP_Y, from.y),
+    new THREE.Vector3(
+      from.x + dx * reach + sideX * lean * r1,
+      WIRE_PLUG_TOP_Y + lift * (1 + r2 * 0.12),
+      from.y + dz * reach + sideZ * lean * r1
+    ),
+    new THREE.Vector3(
+      to.x - dx * reach + sideX * lean * r2,
+      WIRE_PLUG_TOP_Y + lift * (1 - r2 * 0.12),
+      to.y - dz * reach + sideZ * lean * r2
+    ),
+    new THREE.Vector3(to.x, WIRE_PLUG_TOP_Y, to.y)
+  );
+}
+
+/** Molded jumper plug silhouette: chamfered housing, then a ribbed, tapering strain relief */
+const PLUG_PROFILE: [number, number][] = [
+  [0.0, 0.16],
+  [0.15, 0.16],
+  [0.175, 0.19],
+  [0.175, 0.52],
+  [0.155, 0.56],
+  [0.12, 0.58],
+  [0.12, 0.62],
+  [0.145, 0.63],
+  [0.145, 0.67],
+  [0.11, 0.68],
+  [0.11, 0.72],
+  [0.13, 0.73],
+  [0.13, 0.77],
+  [0.1, 0.78],
+  [0.095, WIRE_PLUG_TOP_Y + 0.02],
+  [0.0, WIRE_PLUG_TOP_Y + 0.02],
+];
 
 export function buildWire3D(
   wire: CircuitWire,
@@ -1068,22 +1134,10 @@ export function buildWire3D(
   const wireGroup = new THREE.Group();
   wireGroup.name = `wire_${wire.id}`;
 
-  // 3D coordinates (plug tops sit at y = 0.52 above the ESD mat)
-  const pPinStart = new THREE.Vector3(fromPos.x, 0.52, fromPos.y);
-  const pPinEnd = new THREE.Vector3(toPos.x, 0.52, toPos.y);
-  const dist = pPinStart.distanceTo(pPinEnd);
-
-  // Natural catenary / parabolic arch height in 3D
-  const archHeight = Math.min(3.8, 0.95 + dist * 0.25);
-  const pMid = new THREE.Vector3(
-    (pPinStart.x + pPinEnd.x) / 2,
-    archHeight,
-    (pPinStart.z + pPinEnd.z) / 2
-  );
-
-  const curve = new THREE.QuadraticBezierCurve3(pPinStart, pMid, pPinEnd);
-  const tubularSegs = perfTier === 'low' ? 16 : perfTier === 'mid' ? 22 : 28;
-  const radialSegs = perfTier === 'low' ? 6 : 8;
+  const dist = Math.hypot(toPos.x - fromPos.x, toPos.y - fromPos.y);
+  const curve = createJumperCurve(fromPos, toPos, wire.id);
+  const tubularSegs = perfTier === 'low' ? 20 : perfTier === 'mid' ? 28 : 40;
+  const radialSegs = perfTier === 'low' ? 6 : perfTier === 'mid' ? 8 : 12;
   const tubeGeo = new THREE.TubeGeometry(curve, tubularSegs, 0.085, radialSegs, false);
 
   // Wire color & material (themed by Sparks Store)
@@ -1105,44 +1159,32 @@ export function buildWire3D(
   wireGroup.userData.wireStyle = options?.wireStyle ?? 'wire_default';
   wireGroup.userData.animatedWireMode = styleProps.animatedMode;
 
-  // Molded 3D Jumper / Banana Plugs at both ends!
+  // Molded black jumper plug with a gold pin at both ends
   const plugPinMat = new THREE.MeshStandardMaterial({
     color: 0xf0c45c,
     metalness: 0.94,
     roughness: 0.16,
   });
   const plugBootMat = new THREE.MeshStandardMaterial({
-    color: 0x0f172a,
-    roughness: 0.5,
-    metalness: 0.3,
+    color: 0x1b1d22,
+    roughness: 0.62,
+    metalness: 0,
   });
 
-  const pinSegs = perfTier === 'low' ? 8 : 10;
-  [
-    { x: fromPos.x, z: fromPos.y },
-    { x: toPos.x, z: toPos.y },
-  ].forEach((pt) => {
-    const plug = new THREE.Group();
-    plug.position.set(pt.x, 0, pt.z);
-
-    // Gold conductive pin entering socket
-    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.24, pinSegs), plugPinMat);
-    pin.position.y = 0.12;
-    plug.add(pin);
-
-    // Colored insulated grip barrel
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.32, pinSegs), wireMat);
-    grip.position.y = 0.34;
-    grip.castShadow = perfTier === 'high';
-    plug.add(grip);
-
-    // Dark strain-relief collar
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.12, pinSegs), plugBootMat);
-    collar.position.y = 0.52;
-    plug.add(collar);
-
-    wireGroup.add(plug);
-  });
+  const plugSegs = perfTier === 'low' ? 8 : perfTier === 'mid' ? 12 : 18;
+  const pinGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.2, perfTier === 'low' ? 6 : 10);
+  const bootGeo = new THREE.LatheGeometry(
+    PLUG_PROFILE.map(([r, y]) => new THREE.Vector2(r, y)),
+    plugSegs
+  );
+  for (const pt of [fromPos, toPos]) {
+    const pin = new THREE.Mesh(pinGeo, plugPinMat);
+    pin.position.set(pt.x, 0.1, pt.y);
+    const boot = new THREE.Mesh(bootGeo, plugBootMat);
+    boot.position.set(pt.x, 0, pt.y);
+    boot.castShadow = perfTier === 'high';
+    wireGroup.add(pin, boot);
+  }
 
   // Flowing glowing electrical charge pulses in 3D (pre-allocated & toggled in-place!)
   const pulseGroup = new THREE.Group();
@@ -1152,15 +1194,15 @@ export function buildWire3D(
   const absCurrent = Math.abs(current);
   const pulseColor = absCurrent > 1.5 ? 0xef4444 : absCurrent > 0.4 ? 0xfbbf24 : 0x38bdf8;
   const pulseSegs = perfTier === 'low' ? 6 : 8;
-  const pulseGeo = new THREE.SphereGeometry(0.11, pulseSegs, pulseSegs);
+  const pulseGeo = new THREE.SphereGeometry(0.095, pulseSegs, pulseSegs);
   const pulseMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
   });
-  const haloGeo = new THREE.SphereGeometry(0.21, pulseSegs, pulseSegs);
+  const haloGeo = new THREE.SphereGeometry(0.15, pulseSegs, pulseSegs);
   const haloMat = new THREE.MeshBasicMaterial({
     color: pulseColor,
     transparent: true,
-    opacity: 0.52,
+    opacity: 0.4,
     depthWrite: false,
   });
 

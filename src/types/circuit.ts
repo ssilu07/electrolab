@@ -110,6 +110,7 @@ export interface SimulationResult {
   totalCurrent: number; // Sum of all branch currents
   totalPower: number; // Total system dissipation in Watts
   activeNodeCount: number;
+  timerFrequencies: Map<string, number>; // 555 component ID -> measured output frequency (Hz), only while oscillating
   simTime: number; // total simulated seconds
 }
 

@@ -416,11 +416,11 @@ export const RealWorldStoryModal: React.FC<RealWorldStoryModalProps> = ({
             title: lang === 'hi' ? '2. वोल्टेज डिवाइडर और ट्रांजिस्टर' : '2. Voltage Divider & Transistor Switch',
             subtitle: lang === 'hi' ? 'शाम होते ही ऑटोमैटिक ऑन' : 'Automatic tipping point at dusk',
             analogy: lang === 'hi'
-              ? 'LDR और 10kΩ रेसिस्टर मिलकर एक तराजू की तरह काम करते हैं। जैसे ही अंधेरा बढ़ता है, ट्रांजिस्टर ऑन हो जाता है।'
-              : 'The LDR and 10kΩ resistor act like a balance scale. When darkness tips the scale, base current turns ON the transistor switch!',
+              ? 'LDR और 100kΩ रेसिस्टर मिलकर एक तराजू की तरह काम करते हैं। जैसे ही अंधेरा बढ़ता है, ट्रांजिस्टर ऑन हो जाता है।'
+              : 'The LDR and 100kΩ resistor act like a balance scale. When darkness tips the scale, base current turns ON the transistor switch!',
             science: lang === 'hi'
-              ? 'वोल्टेज डिवाइडर फॉर्मूला: V_base = 9V * (R_div / (R_ldr + R_div))। अंधेरे में V_base 0.7V पार कर जाता है।'
-              : 'Voltage divider formula: V_base = 9V * (R_div / (R_ldr + R_div)). At night, V_base surges past 0.7V to switch on the lamp.',
+              ? 'वोल्टेज डिवाइडर फॉर्मूला: V_base = 9V * (R_ldr / (R_ldr + R_div))। अंधेरे में V_base 0.7V पार कर जाता है।'
+              : 'Voltage divider formula: V_base = 9V * (R_ldr / (R_ldr + R_div)). At night, V_base surges past 0.7V to switch on the lamp.',
             badge: lang === 'hi' ? 'डिवाइडर लॉजिक' : 'DIVIDER LOGIC',
             icon: Activity,
           },

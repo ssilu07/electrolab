@@ -21,6 +21,7 @@ const EMPTY_SIM: SimulationResult = {
   totalCurrent: 0,
   totalPower: 0,
   activeNodeCount: 0,
+  timerFrequencies: new Map(),
   simTime: 0,
 };
 
