@@ -1,46 +1,64 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { OscilloscopeState, SimulationResult } from '../../types/circuit';
+import { analyzeSignal, findScopeFrame, SampleBuffer, SIM_DT, SignalStats, sliceFrame, spectrum } from '../../engine/instruments';
 import { soundFX } from '../../audio/SoundFX';
-import { X, Play, Pause, Activity, Zap, BarChart2 } from 'lucide-react';
+import { X, Play, Pause, Activity, BarChart2 } from 'lucide-react';
+
+export const SCOPE_HISTORY = 4096;
+const DIVS_X = 8;
+const DIVS_Y = 6;
+
+interface ScopeTrace {
+  color: string;
+  points: (number | null)[];
+}
+
+const describe = (stats: SignalStats) =>
+  `${stats.vpp.toFixed(2)}Vpp ${stats.rms.toFixed(2)}Vrms ${
+    stats.freq === null ? '--Hz' : `${stats.freq.toFixed(stats.freq < 10 ? 2 : 1)}Hz`
+  }`;
 
 interface OscilloscopeProps {
   state: OscilloscopeState;
-  simulation: SimulationResult;
+  simulation: SimulationResult; // Not read directly: each new result repaints the screen
+  history: { ch1: SampleBuffer; ch2: SampleBuffer };
+  maxSourceHz: number; // Fastest AC source on the board
   onUpdateState: (partial: Partial<OscilloscopeState>) => void;
   onClose: () => void;
 }
 
 export const Oscilloscope: React.FC<OscilloscopeProps> = ({
   state,
-  simulation,
+  history,
+  maxSourceHz,
   onUpdateState,
   onClose,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const bufferRef = useRef<number[]>(new Array(160).fill(0));
+  const lastFrameRef = useRef<ScopeTrace[]>([]);
 
-  // Push live sample to rolling buffer
-  useEffect(() => {
-    if (!state.running) return;
-    const v = simulation.oscilloscopeVoltage;
-    const buf = bufferRef.current;
-    buf.shift();
-    buf.push(v);
-  }, [simulation.oscilloscopeVoltage, state.running]);
+  const width = Math.round((state.timeDivMs / 1000 / SIM_DT) * DIVS_X); // samples across the screen
+  const ch1On = state.probe.attachedPinId !== null;
+  const ch2On = state.probe2.attachedPinId !== null;
+  const tooFast = maxSourceHz > 1 / SIM_DT / 4;
 
-  // Compute live frequency and FFT bars
-  const buf = bufferRef.current;
-  let zeroCrossings = 0;
-  const mean = buf.reduce((a, b) => a + b, 0) / buf.length;
-  for (let i = 1; i < buf.length; i++) {
-    if ((buf[i - 1] - mean) * (buf[i] - mean) < 0) {
-      zeroCrossings++;
-    }
-  }
-  // 160 samples at 60Hz sample rate = ~2.66s buffer
-  const estimatedFreq = Math.round((zeroCrossings / 2) / (160 / 60));
+  // Look back at least half a second, so slow time bases aren't needed to measure frequency
+  const lookBack = Math.min(SCOPE_HISTORY, Math.max(500, width * 2));
+  const ch1 = history.ch1.last(lookBack);
+  const ch2 = history.ch2.last(lookBack);
+  const stats1 = analyzeSignal(ch1);
+  const stats2 = analyzeSignal(ch2);
+
+  // The trigger follows CH1, or CH2 when only that probe is connected
+  const triggerSamples = ch1On || !ch2On ? ch1 : ch2;
+  const frame = findScopeFrame(triggerSamples, width, {
+    mode: state.triggerMode,
+    edge: state.triggerEdge,
+    level: state.triggerLevel,
+  });
+  const triggerStatus = !state.running ? 'STOP' : !frame ? 'WAIT' : frame.triggered ? "TRIG'D" : 'AUTO';
 
   // Render phosphor waveform or FFT spectrum
   useEffect(() => {
@@ -57,11 +75,9 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
     ctx.fillRect(0, 0, w, h);
 
     if (state.displayMode === 'fft') {
-      // Frequency Spectrum Bar Mode (FFT)
       const numBars = 32;
       const barWidth = (w - 20) / numBars;
 
-      // Draw horizontal dB grid lines
       ctx.strokeStyle = 'rgba(6, 182, 212, 0.15)';
       ctx.lineWidth = 1;
       for (let y = 20; y < h; y += 30) {
@@ -71,19 +87,10 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
         ctx.stroke();
       }
 
-      // Discrete spectrum approximation from buffer
-      for (let b = 0; b < numBars; b++) {
-        const k = b + 1;
-        let real = 0;
-        let imag = 0;
-        for (let n = 0; n < buf.length; n++) {
-          const angle = (2 * Math.PI * k * n) / buf.length;
-          real += buf[n] * Math.cos(angle);
-          imag -= buf[n] * Math.sin(angle);
-        }
-        const mag = Math.sqrt(real * real + imag * imag) / buf.length;
-        const barH = Math.min(h - 30, mag * 25 * (state.voltsDiv || 2.0));
-
+      const bands = spectrum(triggerSamples.slice(-256), numBars);
+      const pixelsPerVolt = h / DIVS_Y / state.voltsDiv;
+      bands.forEach((amplitude, b) => {
+        const barH = Math.min(h - 40, amplitude * pixelsPerVolt);
         const bx = 10 + b * barWidth;
         const by = h - 15 - barH;
 
@@ -91,76 +98,102 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
         grad.addColorStop(0, '#22c55e');
         grad.addColorStop(0.5, '#06b6d4');
         grad.addColorStop(1, '#0284c7');
-
         ctx.fillStyle = grad;
         ctx.fillRect(bx, by, barWidth - 2, barH);
 
         // Peak cap
         ctx.fillStyle = '#facc15';
         ctx.fillRect(bx, by - 2, barWidth - 2, 2);
-      }
+      });
 
+      const nyquist = 1 / SIM_DT / 2;
       ctx.fillStyle = '#94a3b8';
       ctx.font = '9px monospace';
       ctx.fillText('0Hz', 10, h - 4);
-      ctx.fillText('500Hz', w / 2 - 15, h - 4);
-      ctx.fillText('1kHz', w - 35, h - 4);
-    } else {
-      // Time Domain Waveform Mode
-      ctx.strokeStyle = 'rgba(34, 197, 94, 0.15)';
-      ctx.lineWidth = 1;
-      const numDivsX = 8;
-      const numDivsY = 6;
+      ctx.fillText(`${nyquist / 2}Hz`, w / 2 - 15, h - 4);
+      ctx.fillText(`${nyquist}Hz`, w - 35, h - 4);
+      return;
+    }
 
-      for (let i = 0; i <= numDivsX; i++) {
-        const x = (i * w) / numDivsX;
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, h);
-        ctx.stroke();
-      }
-      for (let j = 0; j <= numDivsY; j++) {
-        const y = (j * h) / numDivsY;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(w, y);
-        ctx.stroke();
-      }
+    // Graticule
+    ctx.strokeStyle = 'rgba(34, 197, 94, 0.15)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i <= DIVS_X; i++) {
+      ctx.moveTo((i * w) / DIVS_X, 0);
+      ctx.lineTo((i * w) / DIVS_X, h);
+    }
+    for (let j = 0; j <= DIVS_Y; j++) {
+      ctx.moveTo(0, (j * h) / DIVS_Y);
+      ctx.lineTo(w, (j * h) / DIVS_Y);
+    }
+    ctx.stroke();
 
-      // Center crosshair
-      ctx.strokeStyle = 'rgba(34, 197, 94, 0.35)';
-      ctx.beginPath();
-      ctx.moveTo(0, h / 2);
-      ctx.lineTo(w, h / 2);
-      ctx.moveTo(w / 2, 0);
-      ctx.lineTo(w / 2, h);
-      ctx.stroke();
+    // Center crosshair
+    ctx.strokeStyle = 'rgba(34, 197, 94, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(0, h / 2);
+    ctx.lineTo(w, h / 2);
+    ctx.moveTo(w / 2, 0);
+    ctx.lineTo(w / 2, h);
+    ctx.stroke();
 
-      // Plot waveform
-      const centerY = h / 2;
-      const voltsPerDiv = state.voltsDiv || 2.0;
-      const pixelsPerVolt = (h / numDivsY) / voltsPerDiv;
+    // Without a trigger in NORMAL mode the previous picture stays on screen
+    if (frame) {
+      lastFrameRef.current = [
+        ...(ch2On ? [{ color: '#22d3ee', points: sliceFrame(ch2, frame.start, width) }] : []),
+        ...(ch1On ? [{ color: '#facc15', points: sliceFrame(ch1, frame.start, width) }] : []),
+      ];
+    }
 
+    const toY = (volts: number) => h / 2 - (volts * h) / DIVS_Y / state.voltsDiv;
+    for (const { color, points } of lastFrameRef.current) {
       ctx.save();
-      ctx.strokeStyle = '#4ade80';
+      ctx.strokeStyle = color;
       ctx.lineWidth = 2;
-      ctx.shadowColor = '#22c55e';
+      ctx.lineJoin = 'round';
+      ctx.shadowColor = color;
       ctx.shadowBlur = 8;
       ctx.beginPath();
-
-      for (let i = 0; i < buf.length; i++) {
-        const x = (i / (buf.length - 1)) * w;
-        const y = centerY - buf[i] * pixelsPerVolt;
-        if (i === 0) {
-          ctx.moveTo(x, y);
-        } else {
-          ctx.lineTo(x, y);
-        }
-      }
+      let drawing = false;
+      points.forEach((v, i) => {
+        if (v === null) return;
+        const x = (i / (points.length - 1)) * w;
+        if (drawing) ctx.lineTo(x, toY(v));
+        else ctx.moveTo(x, toY(v));
+        drawing = true;
+      });
       ctx.stroke();
       ctx.restore();
     }
-  }, [simulation.oscilloscopeVoltage, state.voltsDiv, state.running, state.displayMode]);
+
+    // Trigger level marker on the right edge
+    if (frame && (frame.triggered || state.triggerLevel !== null)) {
+      const y = Math.max(5, Math.min(h - 5, toY(frame.level)));
+      ctx.fillStyle = '#fb923c';
+      ctx.beginPath();
+      ctx.moveTo(w - 8, y);
+      ctx.lineTo(w, y - 5);
+      ctx.lineTo(w, y + 5);
+      ctx.fill();
+      ctx.save();
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.35)';
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w - 8, y);
+      ctx.stroke();
+      ctx.restore();
+    }
+  });
+
+  const stepTriggerLevel = (direction: 1 | -1) => {
+    soundFX.playDialTick();
+    const current = state.triggerLevel ?? Math.round(frame?.level ?? 0);
+    const next = current + direction * (state.voltsDiv / 4);
+    const limit = state.voltsDiv * (DIVS_Y / 2);
+    onUpdateState({ triggerLevel: Math.max(-limit, Math.min(limit, next)) });
+  };
 
   // Window drag
   const startDrag = (clientX: number, clientY: number) => {
@@ -219,11 +252,6 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
     };
   }, [isDragging, dragOffset, onUpdateState, state.x, state.y]);
 
-  const vMax = Math.max(...buf);
-  const vMin = Math.min(...buf);
-  const vpp = Math.max(0, vMax - vMin);
-  const vRms = Math.sqrt(buf.reduce((acc, v) => acc + v * v, 0) / buf.length);
-
   const safeWidth = typeof window !== 'undefined' ? Math.min(384, window.innerWidth - 20) : 364;
   const clampedLeft =
     typeof window !== 'undefined'
@@ -231,7 +259,7 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
       : Math.max(10, state.x);
   const clampedTop =
     typeof window !== 'undefined'
-      ? Math.max(60, Math.min(state.y, Math.max(60, window.innerHeight - 360)))
+      ? Math.max(60, Math.min(state.y, Math.max(60, window.innerHeight - 420)))
       : Math.max(60, state.y);
 
   return (
@@ -246,7 +274,7 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse" />
           <Activity className="w-4 h-4 text-emerald-400" />
-          <span>DSO-2000 PHOSPHOR SCOPE</span>
+          <span>DSO-2000 SCOPE</span>
         </div>
         <div className="flex items-center gap-1.5">
           {/* Waveform / FFT Toggle */}
@@ -286,14 +314,24 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
       <div className="mt-2.5 relative border-[4px] border-slate-950 rounded-xl overflow-hidden bg-black shadow-[inset_0_4px_18px_rgba(0,0,0,0.9),0_0_20px_rgba(16,185,129,0.12)] ring-1 ring-white/10">
         <canvas ref={canvasRef} width={360} height={160} className="w-full h-40 block" />
 
-        <div className="absolute top-1.5 left-2 flex gap-3 text-[10px] text-emerald-400/90 font-mono font-bold bg-black/60 px-2 py-0.5 rounded">
-          <span>Vpp: {vpp.toFixed(2)}V</span>
-          <span>Vrms: {vRms.toFixed(2)}V</span>
-          <span>Freq: {estimatedFreq > 0 ? `${estimatedFreq}Hz` : '--'}</span>
+        <div className="absolute top-1.5 left-2 flex flex-col gap-0.5 text-[10px] font-mono font-bold bg-black/60 px-2 py-0.5 rounded">
+          {ch1On && <span className="text-yellow-300">1: {describe(stats1)}</span>}
+          {ch2On && <span className="text-cyan-300">2: {describe(stats2)}</span>}
+          {!ch1On && !ch2On && <span className="text-slate-400">Drag a probe onto a pin</span>}
         </div>
 
-        <div className="absolute bottom-1.5 right-2 text-[10px] text-cyan-400/80 bg-black/60 px-2 py-0.5 rounded">
-          {state.displayMode === 'fft' ? 'FFT SPECTRUM' : `CH1: ${state.voltsDiv}V/DIV | ${state.timeDivMs}ms/DIV`}
+        <div className="absolute top-1.5 right-2 text-[10px] font-bold text-orange-300 bg-black/60 px-1.5 py-0.5 rounded">
+          {triggerStatus}
+        </div>
+
+        {tooFast && (
+          <div className="absolute bottom-1.5 left-2 text-[9px] font-bold text-amber-300 bg-black/70 px-1.5 py-0.5 rounded">
+            {maxSourceHz}Hz too fast to sample
+          </div>
+        )}
+
+        <div className={`absolute right-2 text-[10px] text-cyan-400/80 bg-black/60 px-2 py-0.5 rounded ${state.displayMode === 'fft' ? 'bottom-6' : 'bottom-1.5'}`}>
+          {state.displayMode === 'fft' ? 'FFT SPECTRUM' : `${state.voltsDiv}V/DIV | ${state.timeDivMs}ms/DIV`}
         </div>
       </div>
 
@@ -322,7 +360,7 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
         <div className="bg-slate-950/80 p-2 rounded-lg border border-slate-800 flex flex-col gap-1.5 min-w-0">
           <span className="text-slate-400 text-[10px] leading-none">Time / Div</span>
           <div className="grid grid-cols-4 gap-1">
-            {[1, 5, 10, 50].map((t) => (
+            {[5, 10, 50, 200].map((t) => (
               <button
                 key={t}
                 onClick={() => {
@@ -333,24 +371,72 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
                   state.timeDivMs === t ? 'game-btn-cyan' : 'game-btn-slate'
                 }`}
               >
-                {t}ms
+                {t < 100 ? `${t}ms` : `${t / 1000}s`}
               </button>
             ))}
           </div>
         </div>
       </div>
 
-      <div className="mt-2.5 flex items-center justify-between text-[11px] bg-slate-950/50 p-1.5 rounded px-2 text-slate-400">
-        <div className="flex items-center gap-1.5">
-          <div className="w-2.5 h-2.5 rounded-full bg-yellow-400 shadow-sm shadow-yellow-400" />
-          <span>Probe CH1:</span>
-          <span className="text-yellow-300 font-bold truncate max-w-[100px]">
-            {state.probe.attachedPinId || 'Touch any pin'}
-          </span>
+      {/* Trigger */}
+      <div className="mt-2 grid grid-cols-[auto_1fr_1fr_auto_auto_auto] items-center gap-1 bg-slate-950/80 p-2 rounded-lg border border-slate-800 text-[10px] font-bold">
+        <span className="text-slate-400 font-normal pr-1">Trigger</span>
+        <button
+          onClick={() => {
+            soundFX.playDialTick();
+            onUpdateState({ triggerMode: state.triggerMode === 'auto' ? 'normal' : 'auto' });
+          }}
+          title="AUTO keeps drawing without a trigger, NORM waits for one"
+          className="game-btn game-btn-slate px-1 py-1 rounded-lg border-b-[3px]"
+        >
+          {state.triggerMode === 'auto' ? 'AUTO' : 'NORM'}
+        </button>
+        <button
+          onClick={() => {
+            soundFX.playDialTick();
+            onUpdateState({ triggerEdge: state.triggerEdge === 'rise' ? 'fall' : 'rise' });
+          }}
+          title="Trigger edge"
+          className="game-btn game-btn-slate px-1 py-1 rounded-lg border-b-[3px]"
+        >
+          {state.triggerEdge === 'rise' ? '↑ RISE' : '↓ FALL'}
+        </button>
+        <button
+          onClick={() => stepTriggerLevel(-1)}
+          aria-label="Lower trigger level"
+          className="game-btn game-btn-slate px-2.5 py-1 rounded-lg border-b-[3px]"
+        >
+          −
+        </button>
+        <button
+          onClick={() => {
+            soundFX.playDialTick();
+            onUpdateState({ triggerLevel: null });
+          }}
+          title="Set the level to the middle of the signal"
+          className="min-w-[46px] py-1 text-orange-300 text-center"
+        >
+          {state.triggerLevel === null ? '50%' : `${state.triggerLevel.toFixed(2)}V`}
+        </button>
+        <button
+          onClick={() => stepTriggerLevel(1)}
+          aria-label="Raise trigger level"
+          className="game-btn game-btn-slate px-2.5 py-1 rounded-lg border-b-[3px]"
+        >
+          +
+        </button>
+      </div>
+
+      <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] bg-slate-950/50 p-1.5 rounded px-2 text-slate-400">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <div className="w-2.5 h-2.5 shrink-0 rounded-full bg-yellow-400" />
+          <span>CH1:</span>
+          <span className="text-yellow-300 font-bold truncate">{state.probe.attachedPinId ?? 'Open'}</span>
         </div>
-        <div className="text-[10px] text-slate-500 flex items-center gap-1">
-          <Zap className="w-3 h-3 text-cyan-400" />
-          <span>Auto-trigger 60Hz</span>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <div className="w-2.5 h-2.5 shrink-0 rounded-full bg-cyan-400" />
+          <span>CH2:</span>
+          <span className="text-cyan-300 font-bold truncate">{state.probe2.attachedPinId ?? 'Open'}</span>
         </div>
       </div>
     </div>

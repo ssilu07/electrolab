@@ -72,7 +72,7 @@ export interface RenderContext {
   multimeter: MultimeterState;
   oscilloscope: OscilloscopeState;
   particleSystem: ParticleSystem;
-  draggedProbe?: 'red' | 'black' | 'scope_ch1' | null;
+  draggedProbe?: 'red' | 'black' | 'scope_ch1' | 'scope_ch2' | null;
 }
 
 export class CanvasRenderer {
@@ -2178,47 +2178,50 @@ export class CanvasRenderer {
       ctx.restore();
     }
 
-    // 2. Oscilloscope Probe & Flexible Cable
+    // 2. Oscilloscope Probes & Flexible Cables (one per channel)
     if (oscilloscope.enabled) {
-      let probeX = oscilloscope.probe.x;
-      let probeY = oscilloscope.probe.y;
-      if (oscilloscope.probe.attachedPinId && pinMap.has(oscilloscope.probe.attachedPinId)) {
-        const pin = pinMap.get(oscilloscope.probe.attachedPinId)!;
-        probeX = pin.x * gridSize;
-        probeY = pin.y * gridSize;
+      const channels = [
+        { probe: oscilloscope.probe, label: 'CH1', offset: 80, cable: 'rgba(234, 179, 8, 0.75)', body: '#ca8a04', rim: '#facc15' },
+        { probe: oscilloscope.probe2, label: 'CH2', offset: 150, cable: 'rgba(34, 211, 238, 0.75)', body: '#0891b2', rim: '#22d3ee' },
+      ];
+      for (const { probe, label, offset, cable, body, rim } of channels) {
+        const pin = probe.attachedPinId ? pinMap.get(probe.attachedPinId) : undefined;
+        const probeX = pin ? pin.x * gridSize : probe.x;
+        const probeY = pin ? pin.y * gridSize : probe.y;
+        const origin = toWorld(oscilloscope.x + offset, oscilloscope.y + 260);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(origin.x, origin.y);
+        const reach = Math.hypot(probeX - origin.x, probeY - origin.y);
+        ctx.quadraticCurveTo(
+          (origin.x + probeX) / 2,
+          (origin.y + probeY) / 2 + Math.min(90, reach * 0.35),
+          probeX,
+          probeY
+        );
+        ctx.strokeStyle = cable;
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+
+        // Probe Clip Head
+        ctx.fillStyle = body;
+        ctx.strokeStyle = rim;
+        ctx.lineWidth = 2;
+        ctx.shadowColor = rim;
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.arc(probeX, probeY, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 9px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, probeX, probeY);
+        ctx.restore();
       }
-
-      const scopeOrigin = toWorld(oscilloscope.x + 80, oscilloscope.y + 260);
-
-      // Yellow BNC Silicone Cable
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(scopeOrigin.x, scopeOrigin.y);
-      const sDist = Math.hypot(probeX - scopeOrigin.x, probeY - scopeOrigin.y);
-      const sMidX = (scopeOrigin.x + probeX) / 2;
-      const sMidY = (scopeOrigin.y + probeY) / 2 + Math.min(90, sDist * 0.35);
-      ctx.quadraticCurveTo(sMidX, sMidY, probeX, probeY);
-      ctx.strokeStyle = 'rgba(234, 179, 8, 0.75)';
-      ctx.lineWidth = 3.5;
-      ctx.stroke();
-
-      // Probe Clip Head
-      ctx.fillStyle = '#ca8a04';
-      ctx.strokeStyle = '#facc15';
-      ctx.lineWidth = 2;
-      ctx.shadowColor = '#eab308';
-      ctx.shadowBlur = 8;
-      ctx.beginPath();
-      ctx.arc(probeX, probeY, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#0f172a';
-      ctx.font = 'bold 9px monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('CH1', probeX, probeY);
-      ctx.restore();
     }
   }
 }

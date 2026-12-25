@@ -110,6 +110,7 @@ export interface SolverOptions {
   willItBlow?: boolean; // Enable catastrophic failure
   oscilloscopeProbePinId?: string | null;
   oscilloscopeGroundPinId?: string | null;
+  onStep?: (result: SimulationResult) => void; // Called after every sub-step, e.g. to sample instruments
 }
 
 export class MnaCircuitSolver {
@@ -165,6 +166,7 @@ export class MnaCircuitSolver {
       latestResult = this.solveSingleStep(components, wires, dt, willItBlow, options);
       this.simTime += dt;
       latestResult.simTime = this.simTime;
+      options.onStep?.(latestResult);
     }
 
     return latestResult;

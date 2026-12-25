@@ -122,7 +122,7 @@ export interface MultimeterState {
   enabled: boolean;
   x: number;
   y: number;
-  mode: 'voltage_dc' | 'current_ma' | 'resistance' | 'continuity';
+  mode: 'voltage_dc' | 'voltage_ac' | 'current_ma' | 'resistance' | 'continuity';
   redProbe: { x: number; y: number; attachedPinId: string | null };
   blackProbe: { x: number; y: number; attachedPinId: string | null };
   value: number; // Display reading
@@ -138,7 +138,11 @@ export interface OscilloscopeState {
   timeDivMs: number; // e.g. 10ms per div
   voltsDiv: number; // e.g. 1V, 2V, 5V per div
   probe: { x: number; y: number; attachedPinId: string | null };
+  probe2: { x: number; y: number; attachedPinId: string | null }; // CH2
   groundProbe: { x: number; y: number; attachedPinId: string | null };
+  triggerMode: 'auto' | 'normal';
+  triggerEdge: 'rise' | 'fall';
+  triggerLevel: number | null; // Volts on CH1; null = midpoint of the signal
   running: boolean;
   samples: number[]; // Rolling waveform buffer
   displayMode: 'waveform' | 'fft';

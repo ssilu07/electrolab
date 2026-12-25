@@ -1,11 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { MultimeterState, SimulationResult } from '../../types/circuit';
+import { CircuitComponent, CircuitWire, MultimeterState, SimulationResult } from '../../types/circuit';
+import { MeterReading, readMeter, SampleBuffer } from '../../engine/instruments';
 import { soundFX } from '../../audio/SoundFX';
 import { X, Volume2, Move, Pin } from 'lucide-react';
 
 interface MultimeterProps {
   state: MultimeterState;
   simulation: SimulationResult;
+  components: CircuitComponent[];
+  wires: CircuitWire[];
+  history: SampleBuffer;
   onUpdateState: (partial: Partial<MultimeterState>) => void;
   onClose: () => void;
 }
@@ -13,69 +17,29 @@ interface MultimeterProps {
 export const Multimeter: React.FC<MultimeterProps> = ({
   state,
   simulation,
+  components,
+  wires,
+  history,
   onUpdateState,
   onClose,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
-  const [isHold, setIsHold] = useState(false);
+  const [held, setHeld] = useState<MeterReading | null>(null); // Frozen reading while HOLD is on
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Compute measurement based on probes
-  const redPin = state.redProbe.attachedPinId;
-  const blackPin = state.blackProbe.attachedPinId;
-
-  let displayReading = '0.000';
-  let unit = 'V';
-  let isContinuityBeeping = false;
-
-  if (redPin && blackPin) {
-    const vRed = simulation.pinVoltages.get(redPin) ?? 0;
-    const vBlack = simulation.pinVoltages.get(blackPin) ?? 0;
-    const vDiff = vRed - vBlack;
-
-    switch (state.mode) {
-      case 'voltage_dc': {
-        unit = 'V';
-        displayReading = vDiff.toFixed(3);
-        break;
-      }
-      case 'current_ma': {
-        unit = 'mA';
-        // Estimate branch current at probe pin
-        const compId = redPin.split(':')[0];
-        const currentA = simulation.branchCurrents.get(compId) ?? 0;
-        displayReading = (currentA * 1000).toFixed(2);
-        break;
-      }
-      case 'resistance': {
-        unit = 'Ω';
-        const nodeRed = simulation.pinToNode.get(redPin);
-        const nodeBlack = simulation.pinToNode.get(blackPin);
-        if (nodeRed === nodeBlack) {
-          displayReading = '0.0';
-        } else {
-          // Resistance estimation
-          const compId = redPin.split(':')[0];
-          displayReading = '10.0k';
-        }
-        break;
-      }
-      case 'continuity': {
-        unit = 'Ω';
-        const nodeRed = simulation.pinToNode.get(redPin);
-        const nodeBlack = simulation.pinToNode.get(blackPin);
-        const isShort = nodeRed === nodeBlack;
-        displayReading = isShort ? '0.0' : 'O.L';
-        if (isShort) {
-          isContinuityBeeping = true;
-        }
-        break;
-      }
-    }
-  } else {
-    displayReading = state.mode === 'continuity' ? 'O.L' : '0.000';
-  }
+  const live = readMeter(
+    state.mode,
+    state.redProbe.attachedPinId,
+    state.blackProbe.attachedPinId,
+    components,
+    wires,
+    simulation,
+    history
+  );
+  const reading = held ?? live;
+  const isHold = held !== null;
+  const isContinuityBeeping = live.beep && !isHold;
 
   // Handle continuity buzzer
   useEffect(() => {
@@ -143,6 +107,7 @@ export const Multimeter: React.FC<MultimeterProps> = ({
 
   const selectMode = (mode: MultimeterState['mode']) => {
     soundFX.playDialTick();
+    setHeld(null); // Turning the dial releases HOLD, as on a real meter
     onUpdateState({ mode });
   };
 
@@ -167,7 +132,7 @@ export const Multimeter: React.FC<MultimeterProps> = ({
             <button
               onClick={() => {
                 soundFX.playClick(1.3);
-                setIsHold((h) => !h);
+                setHeld(isHold ? null : live);
               }}
               className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border-b-2 transition active:translate-y-0.5 ${
                 isHold ? 'bg-slate-950 text-amber-300 border-slate-800' : 'bg-amber-400/60 text-amber-950 border-amber-700'
@@ -200,12 +165,12 @@ export const Multimeter: React.FC<MultimeterProps> = ({
               style={{ textShadow: '0 0 14px rgba(34, 211, 238, 0.7)' }}
               className="font-mono text-3xl font-bold tracking-widest text-cyan-300"
             >
-              {displayReading}
+              {reading.text}
             </span>
-            <span className="font-display text-lg font-bold text-cyan-400">{unit}</span>
+            <span className="font-display text-lg font-bold text-cyan-400">{reading.unit}</span>
           </div>
           <div className="flex justify-between text-[9px] font-mono text-slate-400 mt-1">
-            <span>AUTO RANGE</span>
+            <span>{reading.hint ?? 'AUTO RANGE'}</span>
             <span>600V CAT III</span>
           </div>
         </div>
@@ -215,14 +180,22 @@ export const Multimeter: React.FC<MultimeterProps> = ({
           <div className="text-[10px] text-slate-400 text-center font-display uppercase mb-1.5 font-bold tracking-wider">
             Function Dial
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-6 gap-1.5 [&>button]:col-span-2 [&>button:nth-child(n+4)]:col-span-3">
             <button
               onClick={() => selectMode('voltage_dc')}
               className={`game-btn py-1.5 px-2 rounded-lg font-mono text-xs font-bold border-b-[4px] flex items-center justify-center gap-1 ${
                 state.mode === 'voltage_dc' ? 'game-btn-amber' : 'game-btn-slate'
               }`}
             >
-              V (DC)
+              V ⎓
+            </button>
+            <button
+              onClick={() => selectMode('voltage_ac')}
+              className={`game-btn py-1.5 px-2 rounded-lg font-mono text-xs font-bold border-b-[4px] flex items-center justify-center gap-1 ${
+                state.mode === 'voltage_ac' ? 'game-btn-amber' : 'game-btn-slate'
+              }`}
+            >
+              V ~
             </button>
             <button
               onClick={() => selectMode('current_ma')}
@@ -230,7 +203,7 @@ export const Multimeter: React.FC<MultimeterProps> = ({
                 state.mode === 'current_ma' ? 'game-btn-amber' : 'game-btn-slate'
               }`}
             >
-              mA (Curr)
+              mA
             </button>
             <button
               onClick={() => selectMode('resistance')}
@@ -271,7 +244,7 @@ export const Multimeter: React.FC<MultimeterProps> = ({
 
       <div className="mt-2 text-center text-[10px] text-amber-950 font-semibold flex items-center justify-center gap-1">
         <Pin className="w-3 h-3" />
-        <span>Click pins on board to attach probes</span>
+        <span>Drag the probes onto pins to measure</span>
       </div>
       </div>
     </div>

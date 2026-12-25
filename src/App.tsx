@@ -13,6 +13,7 @@ import {
 } from './types/circuit';
 import { COMPONENT_REGISTRY, getComponentPins } from './engine/ComponentRegistry';
 import { MnaCircuitSolver } from './engine/MnaSolver';
+import { meterSample, meterSource, SampleBuffer, SIM_DT } from './engine/instruments';
 import { ParticleSystem } from './engine/Particles';
 import { CanvasRenderer } from './rendering/CanvasRenderer';
 import { GLASS_THEMES } from './theme/glassTheme';
@@ -29,7 +30,7 @@ import { DockedLabHUD } from './components/DockedLabHUD';
 import { InspectorModal } from './components/InspectorModal';
 import { LogicTruthTableDrawer } from './components/LogicTruthTableDrawer';
 import { Multimeter } from './components/instruments/Multimeter';
-import { Oscilloscope } from './components/instruments/Oscilloscope';
+import { Oscilloscope, SCOPE_HISTORY } from './components/instruments/Oscilloscope';
 import { ChallengePanel } from './components/ChallengePanel';
 import {
   InteractiveTutorial,
@@ -215,6 +216,23 @@ function shouldRunInitialTutorial(): boolean {
   }
 }
 
+type ProbeState = MultimeterState['redProbe'];
+
+/** Moves an unclipped probe to a screen position; a clipped one stays on its pin */
+function restProbe(
+  probe: ProbeState,
+  screenX: number,
+  screenY: number,
+  { pan, zoom }: { pan: { x: number; y: number }; zoom: number }
+): ProbeState {
+  if (probe.attachedPinId) return probe;
+  return {
+    ...probe,
+    x: (Math.min(screenX, window.innerWidth - 90) - pan.x) / zoom,
+    y: (Math.min(screenY, window.innerHeight - 190) - pan.y) / zoom,
+  };
+}
+
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -354,7 +372,7 @@ export function App() {
   const panStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const draggingCompIdRef = useRef<string | null>(null);
   const dragCompOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const draggingProbeRef = useRef<'red' | 'black' | 'scope_ch1' | null>(null);
+  const draggingProbeRef = useRef<'red' | 'black' | 'scope_ch1' | 'scope_ch2' | null>(null);
   const screenSwitchCountRef = useRef<number>(0);
 
   // Instruments State
@@ -378,13 +396,24 @@ export function App() {
     timeDivMs: 10,
     voltsDiv: 2.0,
     probe: { x: Math.max(40, window.innerWidth - 280), y: 280, attachedPinId: null },
+    probe2: { x: Math.max(80, window.innerWidth - 230), y: 280, attachedPinId: null },
     groundProbe: { x: Math.max(80, window.innerWidth - 240), y: 280, attachedPinId: null },
+    triggerMode: 'auto',
+    triggerEdge: 'rise',
+    triggerLevel: null,
     running: true,
     samples: [],
     displayMode: 'waveform',
     fftData: [],
     detectedFreq: 0,
   });
+
+  // Instrument sample history, filled once per solver step
+  const [dmmHistory] = useState(() => new SampleBuffer(200));
+  const [scopeHistory] = useState(() => ({
+    ch1: new SampleBuffer(SCOPE_HISTORY),
+    ch2: new SampleBuffer(SCOPE_HISTORY),
+  }));
 
   // Live simulation results
   const [simResult, setSimResult] = useState<SimulationResult>({
@@ -990,6 +1019,30 @@ export function App() {
     [components, gridSize]
   );
 
+  // Opening an instrument lays its loose probes just below it, on screen and within reach
+  const panZoomRef = useRef({ pan, zoom });
+  useEffect(() => {
+    panZoomRef.current = { pan, zoom };
+  }, [pan, zoom]);
+
+  useEffect(() => {
+    if (!multimeter.enabled) return;
+    setMultimeter((prev) => ({
+      ...prev,
+      redProbe: restProbe(prev.redProbe, prev.x + 70, prev.y + 400, panZoomRef.current),
+      blackProbe: restProbe(prev.blackProbe, prev.x + 180, prev.y + 400, panZoomRef.current),
+    }));
+  }, [multimeter.enabled]);
+
+  useEffect(() => {
+    if (!oscilloscope.enabled) return;
+    setOscilloscope((prev) => ({
+      ...prev,
+      probe: restProbe(prev.probe, prev.x + 80, prev.y + 450, panZoomRef.current),
+      probe2: restProbe(prev.probe2, prev.x + 150, prev.y + 450, panZoomRef.current),
+    }));
+  }, [oscilloscope.enabled]);
+
   const findComponentAt = useCallback(
     (worldX: number, worldY: number): CircuitComponent | null => {
       const gx = worldX / gridSize;
@@ -1042,8 +1095,25 @@ export function App() {
       if (isSimulating) {
         const prevSim = simResultRef.current;
         const shieldActive = gameProgressService.isOverloadShieldActive();
+        const dmmRed = multimeter.enabled ? multimeter.redProbe.attachedPinId : null;
+        const dmmBlack = multimeter.enabled ? multimeter.blackProbe.attachedPinId : null;
+        const scopePins = [oscilloscope.probe.attachedPinId, oscilloscope.probe2.attachedPinId];
+        const scopeSource = scopePins.join('|');
         sim = solverRef.current.step(components, wires, {
-          dt: 0.001,
+          dt: SIM_DT,
+          onStep: (step) => {
+            if (dmmRed && dmmBlack) {
+              dmmHistory.push(
+                meterSource(multimeter.mode, dmmRed, dmmBlack),
+                meterSample(multimeter.mode, components, step, dmmRed, dmmBlack)
+              );
+            }
+            if (oscilloscope.enabled && oscilloscope.running) {
+              // Both channels restart together so their samples stay aligned
+              scopeHistory.ch1.push(scopeSource, step.pinVoltages.get(scopePins[0] ?? '') ?? 0);
+              scopeHistory.ch2.push(scopeSource, step.pinVoltages.get(scopePins[1] ?? '') ?? 0);
+            }
+          },
           subSteps: 10,
           willItBlow: willItBlow && !shieldActive,
           oscilloscopeProbePinId: oscilloscope.enabled ? oscilloscope.probe.attachedPinId : null,
@@ -1266,17 +1336,25 @@ export function App() {
       return;
     }
 
+    // A probe clipped to a pin sits wherever that pin is now
+    const distanceToProbe = (probe: { x: number; y: number; attachedPinId: string | null }) => {
+      const owner = probe.attachedPinId?.split(':')[0];
+      const comp = components.find((c) => c.id === owner);
+      const pin = comp && getComponentPins(comp).find((p) => p.id === probe.attachedPinId);
+      return pin
+        ? Math.hypot(world.x - pin.x * gridSize, world.y - pin.y * gridSize)
+        : Math.hypot(world.x - probe.x, world.y - probe.y);
+    };
+
     // 1. Check if clicking multimeter probes directly on canvas
     if (multimeter.enabled) {
-      const dRed = Math.hypot(world.x - multimeter.redProbe.x, world.y - multimeter.redProbe.y);
-      if (dRed <= 26) {
+      if (distanceToProbe(multimeter.redProbe) <= 26) {
         draggingProbeRef.current = 'red';
         soundFX.playClick(1.6);
         NativeBridge.haptic('light');
         return;
       }
-      const dBlack = Math.hypot(world.x - multimeter.blackProbe.x, world.y - multimeter.blackProbe.y);
-      if (dBlack <= 26) {
+      if (distanceToProbe(multimeter.blackProbe) <= 26) {
         draggingProbeRef.current = 'black';
         soundFX.playClick(1.6);
         NativeBridge.haptic('light');
@@ -1286,9 +1364,9 @@ export function App() {
 
     // 2. Check if clicking oscilloscope probe directly on canvas
     if (oscilloscope.enabled) {
-      const dScope = Math.hypot(world.x - oscilloscope.probe.x, world.y - oscilloscope.probe.y);
-      if (dScope <= 26) {
-        draggingProbeRef.current = 'scope_ch1';
+      const onCh1 = distanceToProbe(oscilloscope.probe) <= 26;
+      if (onCh1 || distanceToProbe(oscilloscope.probe2) <= 26) {
+        draggingProbeRef.current = onCh1 ? 'scope_ch1' : 'scope_ch2';
         soundFX.playClick(1.6);
         NativeBridge.haptic('light');
         return;
@@ -1419,10 +1497,11 @@ export function App() {
       }));
       return;
     }
-    if (draggingProbeRef.current === 'scope_ch1') {
+    if (draggingProbeRef.current === 'scope_ch1' || draggingProbeRef.current === 'scope_ch2') {
+      const channel = draggingProbeRef.current === 'scope_ch1' ? 'probe' : 'probe2';
       setOscilloscope((prev) => ({
         ...prev,
-        probe: { x: world.x, y: world.y, attachedPinId: pin ? pin.id : null },
+        [channel]: { x: world.x, y: world.y, attachedPinId: pin ? pin.id : null },
       }));
       return;
     }
@@ -2603,6 +2682,9 @@ export function App() {
         <Multimeter
           state={multimeter}
           simulation={simResult}
+          components={components}
+          wires={wires}
+          history={dmmHistory}
           onUpdateState={(partial) => setMultimeter((prev) => ({ ...prev, ...partial }))}
           onClose={() => setMultimeter((prev) => ({ ...prev, enabled: false }))}
         />
@@ -2613,6 +2695,11 @@ export function App() {
         <Oscilloscope
           state={oscilloscope}
           simulation={simResult}
+          history={scopeHistory}
+          maxSourceHz={components.reduce(
+            (hz, c) => (c.type === 'ac_source' ? Math.max(hz, c.properties.frequency ?? 60) : hz),
+            0
+          )}
           onUpdateState={(partial) => setOscilloscope((prev) => ({ ...prev, ...partial }))}
           onClose={() => setOscilloscope((prev) => ({ ...prev, enabled: false }))}
         />
