@@ -14,6 +14,22 @@ interface MultimeterProps {
   onClose: () => void;
 }
 
+const getBannerSafeOffset = (): number => {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ad-banner-height')) || 0;
+};
+
+const clampMeterPosition = (x: number, y: number, elHeight = 350) => {
+  if (typeof window === 'undefined') return { x: Math.max(8, x), y: Math.max(56, y) };
+  const maxX = Math.max(8, window.innerWidth - 270);
+  const bottomReserve = 96 + getBannerSafeOffset();
+  const maxY = Math.max(56, window.innerHeight - elHeight - bottomReserve);
+  return {
+    x: Math.max(8, Math.min(maxX, x)),
+    y: Math.max(56, Math.min(maxY, y)),
+  };
+};
+
 export const Multimeter: React.FC<MultimeterProps> = ({
   state,
   simulation,
@@ -70,20 +86,17 @@ export const Multimeter: React.FC<MultimeterProps> = ({
   };
 
   useEffect(() => {
+    const getHeight = () => containerRef.current?.offsetHeight || 350;
     const handleMouseMove = (e: MouseEvent) => {
       if (isDragging) {
-        onUpdateState({
-          x: Math.max(8, Math.min(window.innerWidth - 260, e.clientX - dragOffset.x)),
-          y: Math.max(50, Math.min(window.innerHeight - 380, e.clientY - dragOffset.y)),
-        });
+        onUpdateState(clampMeterPosition(e.clientX - dragOffset.x, e.clientY - dragOffset.y, getHeight()));
       }
     };
     const handleTouchMove = (e: TouchEvent) => {
       if (isDragging && e.touches.length === 1) {
-        onUpdateState({
-          x: Math.max(8, Math.min(window.innerWidth - 260, e.touches[0].clientX - dragOffset.x)),
-          y: Math.max(50, Math.min(window.innerHeight - 380, e.touches[0].clientY - dragOffset.y)),
-        });
+        onUpdateState(
+          clampMeterPosition(e.touches[0].clientX - dragOffset.x, e.touches[0].clientY - dragOffset.y, getHeight())
+        );
       }
     };
     const handleEnd = () => {
@@ -111,12 +124,14 @@ export const Multimeter: React.FC<MultimeterProps> = ({
     onUpdateState({ mode });
   };
 
+  const clampedPos = clampMeterPosition(state.x, state.y, containerRef.current?.offsetHeight || 350);
+
   return (
     <div
       ref={containerRef}
       onMouseDown={handleMouseDown}
       onTouchStart={handleTouchStart}
-      style={{ left: `${Math.min(state.x, Math.max(10, window.innerWidth - 270))}px`, top: `${Math.min(state.y, Math.max(60, window.innerHeight - 380))}px` }}
+      style={{ left: `${clampedPos.x}px`, top: `${clampedPos.y}px` }}
       className="fixed z-40 w-64 max-w-[calc(100vw-20px)] bg-gradient-to-b from-slate-900 via-slate-950 to-black p-2 rounded-[26px] shadow-[0_24px_50px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.2)] border-[5px] border-amber-500/90 border-b-[8px] border-b-amber-700 select-none cursor-grab active:cursor-grabbing font-sans touch-none"
     >
       {/* Inner Rugged Yellow-Amber Faceplate */}

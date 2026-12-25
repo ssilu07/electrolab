@@ -612,6 +612,14 @@ export function App() {
     };
   }, [addToast]);
 
+  const is3DVisible = activeScreen !== 'instruments' && (activeScreen === '3d' || viewMode === '3d');
+  const [hasMounted3D, setHasMounted3D] = useState<boolean>(true);
+  useEffect(() => {
+    if (is3DVisible && !hasMounted3D) {
+      setHasMounted3D(true);
+    }
+  }, [is3DVisible, hasMounted3D]);
+
   // 1a. Hide native AdMob banner whenever any modal overlay is open (prevents accidental clicks & AdMob policy violations)
   const hasOverlayModal =
     showShareModal ||
@@ -622,6 +630,11 @@ export function App() {
     showProModal ||
     showRatingModal ||
     showLabReportModal;
+
+  const isUiOverlayOpenRef = useRef<boolean>(false);
+  useEffect(() => {
+    isUiOverlayOpenRef.current = hasOverlayModal || showSettingsDrawer;
+  }, [hasOverlayModal, showSettingsDrawer]);
 
   useEffect(() => {
     adService.setOverlayOpen('app_modal', hasOverlayModal).catch(() => {});
@@ -1036,11 +1049,15 @@ export function App() {
 
   useEffect(() => {
     if (!oscilloscope.enabled) return;
-    setOscilloscope((prev) => ({
-      ...prev,
-      probe: restProbe(prev.probe, prev.x + 80, prev.y + 450, panZoomRef.current),
-      probe2: restProbe(prev.probe2, prev.x + 150, prev.y + 450, panZoomRef.current),
-    }));
+    setOscilloscope((prev) => {
+      const clampedX = Math.max(8, Math.min(prev.x, Math.max(8, window.innerWidth - 320)));
+      const clampedY = Math.max(56, Math.min(prev.y, Math.max(56, window.innerHeight - 500)));
+      return {
+        ...prev,
+        probe: restProbe(prev.probe, clampedX + 80, clampedY + 450, panZoomRef.current),
+        probe2: restProbe(prev.probe2, clampedX + 150, clampedY + 450, panZoomRef.current),
+      };
+    });
   }, [oscilloscope.enabled]);
 
   const findComponentAt = useCallback(
@@ -1080,6 +1097,12 @@ export function App() {
     const loop = (currentTime: number) => {
       if (isCancelled || document.hidden) {
         animId = 0;
+        return;
+      }
+
+      // Pause heavy MNA solving & React state churn while a full-screen modal or settings drawer is open
+      if (isUiOverlayOpenRef.current) {
+        animId = requestAnimationFrame(loop);
         return;
       }
 
@@ -2116,9 +2139,12 @@ export function App() {
         }}
       />
 
-      {/* Main Viewport: Instruments Studio vs 3D WebGL Lab vs 2D Workbench Canvas */}
-      {activeScreen === 'instruments' ? (
-        <div className="w-full h-full pt-16 pb-16 overflow-y-auto">
+      {/* Main Viewport: Instruments Studio + Persistent 3D WebGL Lab + 2D Workbench Canvas */}
+      {activeScreen === 'instruments' && (
+        <div
+          className="w-full h-full pt-16 overflow-y-auto"
+          style={{ paddingBottom: 'calc(var(--ad-banner-height, 0px) + 104px)' }}
+        >
           <Suspense fallback={<CyberGlassLoader label="Loading Instruments Studio..." />}>
             <InstrumentsDashboard
               simulation={simResult}
@@ -2129,26 +2155,40 @@ export function App() {
             />
           </Suspense>
         </div>
-      ) : activeScreen === '3d' || viewMode === '3d' ? (
-        <Suspense fallback={<CyberGlassLoader label="Initializing 3D Lab..." />}>
-          <Lab3DView
-            components={components}
-            wires={wires}
-            simulation={simResult}
-            selectedComponentId={selectedComponentId}
-            onSelectComponent={(id) => setSelectedComponentId(id)}
-            onUpdateComponent={handleUpdateComponent}
-            onAddWire={handleAddWire}
-            onSpawnComponent={handleSpawnComponent}
-            glassTheme={glassTheme}
-            resetCameraTrigger={reset3dCameraTrigger}
-            onRegisterSnapshot={handleRegister3DSnapshot}
-            onRegisterPinProjector={handleRegister3DPinProjector}
-            isSimulating={isSimulating}
-            isPaused={hasOverlayModal || showSettingsDrawer}
-          />
-        </Suspense>
-      ) : (
+      )}
+
+      {/* Keep Lab3DView mounted once initialized so switching tabs never destroys/recreates WebGL context on Android */}
+      {hasMounted3D && (
+        <div
+          className={
+            is3DVisible
+              ? 'fixed inset-0 w-full h-full'
+              : 'fixed inset-0 w-full h-full invisible pointer-events-none'
+          }
+          aria-hidden={!is3DVisible}
+        >
+          <Suspense fallback={<CyberGlassLoader label="Initializing 3D Lab..." />}>
+            <Lab3DView
+              components={components}
+              wires={wires}
+              simulation={simResult}
+              selectedComponentId={selectedComponentId}
+              onSelectComponent={(id) => setSelectedComponentId(id)}
+              onUpdateComponent={handleUpdateComponent}
+              onAddWire={handleAddWire}
+              onSpawnComponent={handleSpawnComponent}
+              glassTheme={glassTheme}
+              resetCameraTrigger={reset3dCameraTrigger}
+              onRegisterSnapshot={handleRegister3DSnapshot}
+              onRegisterPinProjector={handleRegister3DPinProjector}
+              isSimulating={isSimulating}
+              isPaused={!is3DVisible || hasOverlayModal || showSettingsDrawer}
+            />
+          </Suspense>
+        </div>
+      )}
+
+      {activeScreen !== 'instruments' && !is3DVisible && (
         <canvas
           ref={canvasRef}
           onMouseDown={handleMouseDown}
@@ -2167,7 +2207,10 @@ export function App() {
       )}
 
       {/* Persistent Circuit Health Status Pill (2D & 3D Workbench) */}
-      {(activeScreen === 'circuit' || activeScreen === '3d') && !tutorialActive && components.length > 0 && (() => {
+      {(activeScreen === 'circuit' || activeScreen === '3d') &&
+        !tutorialActive &&
+        !activeRealExperiment &&
+        components.length > 0 && (() => {
         const hasGround = components.some((c) => c.type === 'ground');
         const hasSource = components.some((c) => c.type === 'battery' || c.type === 'ac_source');
         let statusLabel = 'Ready';
@@ -2380,8 +2423,26 @@ export function App() {
                 : 'text-slate-400 hover:text-white'
             }`}
             title="Toggle Multimeter Probes on Board"
+            aria-label="Toggle Multimeter"
           >
             <Crosshair className="w-4 h-4" />
+          </button>
+
+          <button
+            onClick={() => {
+              soundFX.playClick();
+              NativeBridge.haptic('light');
+              setOscilloscope((prev) => ({ ...prev, enabled: !prev.enabled }));
+            }}
+            className={`p-2 rounded-xl transition ${
+              oscilloscope.enabled
+                ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/30'
+                : 'text-slate-400 hover:text-white'
+            }`}
+            title="Toggle Oscilloscope (DSO) on Board"
+            aria-label="Toggle Oscilloscope"
+          >
+            <Activity className="w-4 h-4" />
           </button>
 
           <button
@@ -2588,7 +2649,7 @@ export function App() {
 
       {/* Floating Zoom & Pan Controls (Below right toolbar on Mobile / Bottom Right on Desktop — zero banner or drawer overlap) */}
       {viewMode !== '3d' && activeScreen !== 'instruments' && (
-        <div className="fixed top-[376px] right-3 flex-col max-md:[@media(max-height:760px)]:hidden md:top-auto md:bottom-[calc(var(--ad-banner-height,0px)+18px)] md:right-4 md:flex-row z-20 flex items-center gap-1.5 glass-panel p-1 rounded-2xl shadow-xl transition-[bottom] duration-200">
+        <div className="fixed top-[416px] right-3 flex-col max-md:[@media(max-height:760px)]:hidden md:top-auto md:bottom-[calc(var(--ad-banner-height,0px)+18px)] md:right-4 md:flex-row z-20 flex items-center gap-1.5 glass-panel p-1 rounded-2xl shadow-xl transition-[bottom] duration-200">
           <button
             onClick={() => setZoom((prev) => Math.min(2.5, prev * 1.15))}
             className="p-1.5 glass-button rounded-xl text-slate-300 transition"
@@ -2780,6 +2841,7 @@ export function App() {
           experiment={activeRealExperiment}
           components={components}
           simulation={simResult}
+          is3D={activeScreen === '3d' || viewMode === '3d'}
           onUpdateComponentProperty={handleUpdateComponentProperty}
           onRepairComponent={handleRepairComponent}
           onClose={() => setActiveRealExperiment(null)}

@@ -46,7 +46,40 @@ class SharedIcon3DRenderer {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene: THREE.Scene | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
+  private envTex: THREE.Texture | null = null;
+  private idleDisposeTimer: number | null = null;
   private failed = false;
+
+  private scheduleIdleDispose(): void {
+    if (typeof window === 'undefined') return;
+    if (this.idleDisposeTimer !== null) {
+      window.clearTimeout(this.idleDisposeTimer);
+    }
+    // Release the temporary offscreen WebGL context after icon burst finishes so Android
+    // WebView never has to maintain two concurrent WebGL contexts alongside Lab3DView.
+    this.idleDisposeTimer = window.setTimeout(() => {
+      this.idleDisposeTimer = null;
+      this.disposeContext();
+    }, 1500);
+  }
+
+  private disposeContext(): void {
+    if (this.envTex) {
+      this.envTex.dispose();
+      this.envTex = null;
+    }
+    if (this.scene) {
+      this.scene.environment = null;
+      this.scene.clear();
+      this.scene = null;
+    }
+    if (this.renderer) {
+      this.renderer.renderLists?.dispose();
+      this.renderer.dispose();
+      this.renderer = null;
+    }
+    this.camera = null;
+  }
 
   private ensureInit(): boolean {
     if (this.failed) return false;
@@ -54,7 +87,8 @@ class SharedIcon3DRenderer {
     if (typeof document === 'undefined') return false;
 
     try {
-      const size = 144;
+      const isCompact = typeof window !== 'undefined' && window.innerWidth < 768;
+      const size = isCompact ? 112 : 144;
       const canvas = document.createElement('canvas');
       canvas.width = size;
       canvas.height = size;
@@ -62,9 +96,9 @@ class SharedIcon3DRenderer {
       const renderer = new THREE.WebGLRenderer({
         canvas,
         alpha: true,
-        antialias: true,
+        antialias: !isCompact,
         preserveDrawingBuffer: true,
-        powerPreference: 'default',
+        powerPreference: 'low-power',
       });
       renderer.setSize(size, size, false);
       renderer.setPixelRatio(1);
@@ -74,22 +108,25 @@ class SharedIcon3DRenderer {
 
       const scene = new THREE.Scene();
 
-      // Studio IBL via RoomEnvironment (from 3d_character universal template)
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      scene.environment = envTex;
-      scene.environmentIntensity = 0.85;
-      pmrem.dispose();
+      // Skip heavy PMREM RoomEnvironment shader compilation on mobile to avoid main-thread stalls
+      if (!isCompact) {
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        this.envTex = envTex;
+        scene.environment = envTex;
+        scene.environmentIntensity = 0.85;
+        pmrem.dispose();
+      }
 
       // Crisp 3-point studio lighting
-      const hemi = new THREE.HemisphereLight(0xcbeafe, 0x0f172a, 0.9);
+      const hemi = new THREE.HemisphereLight(0xcbeafe, 0x0f172a, isCompact ? 1.35 : 0.9);
       scene.add(hemi);
 
-      const key = new THREE.DirectionalLight(0xffffff, 2.4);
+      const key = new THREE.DirectionalLight(0xffffff, isCompact ? 2.8 : 2.4);
       key.position.set(4, 7, 5);
       scene.add(key);
 
-      const rim = new THREE.DirectionalLight(0x22d3ee, 1.4);
+      const rim = new THREE.DirectionalLight(0x22d3ee, 1.5);
       rim.position.set(-5, 4, -4);
       scene.add(rim);
 
@@ -149,6 +186,7 @@ class SharedIcon3DRenderer {
     disposeObject3D(root);
 
     this.cache.set(kind, dataUrl);
+    this.scheduleIdleDispose();
     return dataUrl;
   }
 }

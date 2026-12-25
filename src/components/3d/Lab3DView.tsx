@@ -859,6 +859,21 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       }
     };
 
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      if (reqId) {
+        cancelAnimationFrame(reqId);
+        reqId = 0;
+      }
+    };
+    const handleContextRestored = () => {
+      if (!isDisposed && !isPausedRef.current && !document.hidden) {
+        wakeRenderRef.current?.();
+      }
+    };
+    canvas.addEventListener('webglcontextlost', handleContextLost, false);
+    canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
     if (!document.hidden && !isPausedRef.current) {
       animate();
@@ -869,6 +884,8 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       wakeRenderRef.current = null;
       if (reqId) cancelAnimationFrame(reqId);
       if (previewRafRef.current) cancelAnimationFrame(previewRafRef.current);
+      canvas.removeEventListener('webglcontextlost', handleContextLost, false);
+      canvas.removeEventListener('webglcontextrestored', handleContextRestored, false);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
       controls.removeEventListener('start', handleControlStart);
@@ -881,12 +898,6 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       scene.fog = null;
       renderer.renderLists?.dispose();
       renderer.dispose();
-      // Release the WebGL context & GPU driver buffers once the canvas has really left the page.
-      // If the effect just re-runs (StrictMode, perfTier change), the next renderer reuses this
-      // canvas and its context, so losing it here would crash the 3D view.
-      setTimeout(() => {
-        if (!canvas.isConnected) renderer.forceContextLoss();
-      }, 0);
       compMeshMapRef.current.clear();
       wireMeshMapRef.current.clear();
       motorRotorsRef.current = [];

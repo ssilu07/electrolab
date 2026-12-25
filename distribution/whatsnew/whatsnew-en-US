@@ -1,7 +1,6 @@
-ElectroLab v1.0.17 — Smoother Controls, Cleaner Mobile UI & Faster Startup!
-• Faster cold launch (~30% quicker) & lower memory usage
-• Smart 2D & 3D auto-fit camera — full circuit always visible without toolbar overlap
-• Accurate tutorial hand/arrow alignment on 3D pins
-• Proper Android Back button support for closing modals
-• Cleaner Top Bar (Sparks never clip) & non-overlapping toast placement
-• Refined Pro upgrade screen & optional Russian language in Settings
+ElectroLab v1.0.18 — Real Instruments, New Experiments & Instant 3D!
+• Real Multimeter (DC/AC V, mA, Ohms, Continuity, HOLD) & 2-channel Oscilloscope with FFT & Trigger
+• 4 new Real Experiments: Emergency Light, Home Fuse Overload, Mobile Charger & Smart Farm Pump
+• Realistic 2D/3D jumper wires & NPN transistor physics
+• Instant 2D/3D tab switching (fixed Android 3D lag & white flashes)
+• 1-tap mobile Oscilloscope toggle & cleaner HUD

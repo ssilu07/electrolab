@@ -36,6 +36,7 @@ interface RealEnvironmentWidgetProps {
   experiment: RealExperiment;
   components: CircuitComponent[];
   simulation?: SimulationResult;
+  is3D?: boolean;
   onUpdateComponentProperty: (compId: string, updates: Partial<CircuitComponent['properties']>) => void;
   onRepairComponent: (compId: string) => void;
   onClose: () => void;
@@ -63,6 +64,7 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
   experiment,
   components,
   simulation,
+  is3D = false,
   onUpdateComponentProperty,
   onRepairComponent,
   onClose,
@@ -247,7 +249,12 @@ export const RealEnvironmentWidget: React.FC<RealEnvironmentWidgetProps> = ({
 
   return (
     <>
-      <div data-real-env-panel className="fixed top-16 left-2.5 right-14 sm:right-auto sm:left-4 z-30 sm:w-80 md:w-[340px] max-h-[54vh] sm:max-h-[58vh] overflow-y-auto custom-scrollbar font-sans transition-all duration-300 pointer-events-auto">
+      <div
+        data-real-env-panel
+        className={`fixed ${
+          is3D ? 'top-[104px] sm:top-16' : 'top-16'
+        } left-2.5 right-14 sm:right-auto sm:left-4 z-30 sm:w-80 md:w-[340px] max-h-[54vh] sm:max-h-[58vh] overflow-y-auto custom-scrollbar font-sans transition-all duration-300 pointer-events-auto`}
+      >
         <div className="bg-slate-950/95 backdrop-blur-2xl border-t border-cyan-400/40 border-x border-cyan-500/25 border-b border-black/80 rounded-2xl sm:rounded-3xl p-2 sm:p-4 shadow-[0_16px_40px_rgba(0,0,0,0.85),0_0_25px_rgba(0,229,255,0.18)] space-y-1.5 sm:space-y-3">
           {/* Header */}
           <div className="flex items-center justify-between gap-2">

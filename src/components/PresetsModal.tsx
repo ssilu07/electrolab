@@ -4,6 +4,7 @@ import { CircuitComponent, CircuitWire } from '../types/circuit';
 import { circuitStorageService, SavedCircuitSlot } from '../services/circuitStorageService';
 import { soundFX } from '../audio/SoundFX';
 import { adService } from '../services/adService';
+import { NativeAdCard } from './NativeAdCard';
 import { billingService } from '../services/billingService';
 import { gameProgressService } from '../services/gameProgressService';
 import {
@@ -60,6 +61,7 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
   const [editingName, setEditingName] = useState<string>('');
   const [slotStatusMsg, setSlotStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const presetsScrollRef = useRef<HTMLDivElement | null>(null);
 
   const refreshSlots = () => {
     setSavedSlots(circuitStorageService.listCircuits());
@@ -280,8 +282,11 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[58vh] overflow-y-auto pr-1">
-              {PRESET_CIRCUITS.map((preset) => {
+            <div
+              ref={presetsScrollRef}
+              className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[58vh] overflow-y-auto pr-1"
+            >
+              {PRESET_CIRCUITS.map((preset, index) => {
                 const isLogicPackPreset = billingService.isLogicPreset(preset);
                 const isSensorsPackPreset = billingService.isSensorsPreset(preset);
                 const isPackPreset = isLogicPackPreset || isSensorsPackPreset;
@@ -291,8 +296,8 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
                   ((isLogicPackPreset && logicPackUnlocked) ||
                     (isSensorsPackPreset && sensorsPackUnlocked));
                 return (
+                  <React.Fragment key={preset.id}>
                   <div
-                    key={preset.id}
                     className={`glass-panel rounded-2xl p-4 flex flex-col justify-between gap-3 transition-all duration-200 group ${
                       isLocked
                         ? 'border-amber-500/30 hover:border-amber-400/70 bg-gradient-to-b from-slate-900/80 to-amber-950/20'
@@ -401,6 +406,15 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
                       </button>
                     )}
                   </div>
+                  {index === 3 && PRESET_CIRCUITS.length >= 4 && (
+                    <NativeAdCard
+                      feedId="presets-modal"
+                      slotKey="presets_slot_1"
+                      layoutKey={activeTab}
+                      scrollContainerRef={presetsScrollRef}
+                    />
+                  )}
+                  </React.Fragment>
                 );
               })}
             </div>

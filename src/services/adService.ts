@@ -6,6 +6,9 @@ import {
   BannerAdPluginEvents,
   InterstitialAdPluginEvents,
   RewardAdPluginEvents,
+  NativeAdFeed,
+  NativeAdTemplate,
+  type NativeAdStyle,
   type AdMobBannerSize,
 } from '@capacitor-community/admob';
 import { App as CapacitorApp } from '@capacitor/app';
@@ -27,6 +30,7 @@ export const ADMOB_CONFIG = {
     BANNER: 'ca-app-pub-3940256099942544/6300978111',
     INTERSTITIAL: 'ca-app-pub-3940256099942544/1033173712',
     REWARDED: 'ca-app-pub-3940256099942544/5224354917',
+    NATIVE: 'ca-app-pub-3940256099942544/2247696110',
   },
 
   REAL_ADS: {
@@ -34,10 +38,25 @@ export const ADMOB_CONFIG = {
     BANNER: 'ca-app-pub-1811294933992844/4495644082',
     INTERSTITIAL: 'ca-app-pub-1811294933992844/4595716431',
     REWARDED: 'ca-app-pub-1811294933992844/3403868351',
+    NATIVE: 'ca-app-pub-1811294933992844/8435499844',
   },
 };
 
-type AdFormatKey = 'banner' | 'interstitial' | 'rewarded';
+const NATIVE_AD_STYLE: NativeAdStyle = {
+  backgroundColor: '#0f172a',
+  borderColor: '#334155',
+  borderWidth: 1,
+  cornerRadius: 16,
+  headlineColor: '#f8fafc',
+  headlineFontSize: 15,
+  bodyColor: '#94a3b8',
+  bodyFontSize: 12,
+  callToActionBackgroundColor: '#06b6d4',
+  callToActionTextColor: '#020617',
+  callToActionFontSize: 13,
+};
+
+type AdFormatKey = 'banner' | 'interstitial' | 'rewarded' | 'native';
 export type RewardFailureReason = 'offline' | 'unavailable' | 'dismissed' | null;
 
 interface BackoffState {
@@ -92,11 +111,15 @@ class AdService {
   private lastRewardFailureReason: RewardFailureReason = null;
   private rewardSettlementResolver: ((earned: boolean) => void) | null = null;
 
+  // Active native ad feeds (for Pro-upgrade / lifecycle cleanup)
+  private activeNativeFeeds = new Set<NativeAdFeed>();
+
   // Per-format exponential backoff to prevent failed-request loops (e.g. Russia / offline / no-fill)
   private backoff: Record<AdFormatKey, BackoffState> = {
     banner: { consecutiveFailures: 0, nextAllowedAt: 0 },
     interstitial: { consecutiveFailures: 0, nextAllowedAt: 0 },
     rewarded: { consecutiveFailures: 0, nextAllowedAt: 0 },
+    native: { consecutiveFailures: 0, nextAllowedAt: 0 },
   };
 
   public get bannerAdId(): string {
@@ -109,6 +132,74 @@ class AdService {
 
   public get rewardedAdId(): string {
     return ADMOB_CONFIG.IS_TEST_MODE ? ADMOB_CONFIG.TEST_ADS.REWARDED : ADMOB_CONFIG.REAL_ADS.REWARDED;
+  }
+
+  public get nativeAdId(): string {
+    return ADMOB_CONFIG.IS_TEST_MODE ? ADMOB_CONFIG.TEST_ADS.NATIVE : ADMOB_CONFIG.REAL_ADS.NATIVE;
+  }
+
+  public canLoadNativeAd(): boolean {
+    if (billingService.isPro) return false;
+    if (!Capacitor.isNativePlatform()) return false;
+    return this.canAttemptLoad('native');
+  }
+
+  public recordNativeLoadSuccess(): void {
+    this.recordLoadSuccess('native');
+  }
+
+  public recordNativeLoadFailure(): void {
+    this.recordLoadFailure('native');
+  }
+
+  public async createNativeAdFeed(
+    feedId: string,
+    scrollElement?: HTMLElement | null
+  ): Promise<NativeAdFeed | null> {
+    if (billingService.isPro || !Capacitor.isNativePlatform()) return null;
+
+    await this.init();
+    if (!this.isInitialized || !this.canLoadNativeAd()) return null;
+
+    try {
+      const feed = await NativeAdFeed.create({
+        feedId,
+        adId: this.nativeAdId,
+        isTesting: ADMOB_CONFIG.IS_TEST_MODE,
+        template: NativeAdTemplate.Small,
+        style: NATIVE_AD_STYLE,
+        androidScrollSnapshot: Capacitor.getPlatform() === 'android',
+        scrollElement: scrollElement ?? undefined,
+      });
+      this.activeNativeFeeds.add(feed);
+      return feed;
+    } catch (err) {
+      this.recordLoadFailure('native');
+      console.warn('[AdService] Failed to create native ad feed:', err);
+      return null;
+    }
+  }
+
+  public async destroyNativeAdFeed(feed: NativeAdFeed | null): Promise<void> {
+    if (!feed) return;
+    this.activeNativeFeeds.delete(feed);
+    try {
+      await feed.destroy();
+    } catch {
+      // Ignore already-destroyed feeds
+    }
+  }
+
+  private async destroyAllNativeFeeds(): Promise<void> {
+    const feeds = Array.from(this.activeNativeFeeds);
+    this.activeNativeFeeds.clear();
+    await Promise.all(
+      feeds.map((feed) =>
+        feed.destroy().catch(() => {
+          // Ignore already-destroyed feeds
+        })
+      )
+    );
   }
 
   public get isRewardedReady(): boolean {
@@ -237,13 +328,14 @@ class AdService {
    * Update Real IDs whenever the user provides them
    */
   public setRealIds(
-    ids: { appId?: string; banner?: string; interstitial?: string; rewarded?: string },
+    ids: { appId?: string; banner?: string; interstitial?: string; rewarded?: string; native?: string },
     enableProduction = true
   ): void {
     if (ids.appId) ADMOB_CONFIG.REAL_ADS.APP_ID = ids.appId;
     if (ids.banner) ADMOB_CONFIG.REAL_ADS.BANNER = ids.banner;
     if (ids.interstitial) ADMOB_CONFIG.REAL_ADS.INTERSTITIAL = ids.interstitial;
     if (ids.rewarded) ADMOB_CONFIG.REAL_ADS.REWARDED = ids.rewarded;
+    if (ids.native) ADMOB_CONFIG.REAL_ADS.NATIVE = ids.native;
     ADMOB_CONFIG.IS_TEST_MODE = !enableProduction;
     console.log('[AdService] Real AdMob IDs configured, Test Mode:', ADMOB_CONFIG.IS_TEST_MODE);
   }
@@ -458,10 +550,11 @@ class AdService {
         }
       });
 
-      // Watch for Pro status changes — immediately destroy banner on Pro upgrade
+      // Watch for Pro status changes — immediately destroy banner & native feeds on Pro upgrade
       billingService.onProStatusChange((isPro) => {
         if (isPro) {
           this.removeBanner().catch(() => {});
+          this.destroyAllNativeFeeds().catch(() => {});
         }
       });
 

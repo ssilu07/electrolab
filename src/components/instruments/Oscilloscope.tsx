@@ -27,6 +27,33 @@ interface OscilloscopeProps {
   onClose: () => void;
 }
 
+const getBannerSafeOffset = (): number => {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ad-banner-height')) || 0;
+};
+
+const getScopeWidth = (): number => {
+  if (typeof window === 'undefined') return 364;
+  // On phones, leave room on the right for the vertical quick toolbar (~64px)
+  if (window.innerWidth < 640) {
+    return Math.max(260, Math.min(330, window.innerWidth - 74));
+  }
+  return Math.min(384, window.innerWidth - 20);
+};
+
+const clampScopePosition = (x: number, y: number, elHeight = 408) => {
+  if (typeof window === 'undefined') return { x: Math.max(8, x), y: Math.max(56, y) };
+  const w = getScopeWidth();
+  const rightReserve = window.innerWidth < 640 ? 64 : 10;
+  const maxX = Math.max(8, window.innerWidth - w - rightReserve);
+  const bottomReserve = 96 + getBannerSafeOffset();
+  const maxY = Math.max(56, window.innerHeight - elHeight - bottomReserve);
+  return {
+    x: Math.max(8, Math.min(maxX, x)),
+    y: Math.max(56, Math.min(maxY, y)),
+  };
+};
+
 export const Oscilloscope: React.FC<OscilloscopeProps> = ({
   state,
   history,
@@ -36,6 +63,7 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const lastFrameRef = useRef<ScopeTrace[]>([]);
 
@@ -217,20 +245,17 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
   };
 
   useEffect(() => {
+    const getHeight = () => containerRef.current?.offsetHeight || 408;
     const handleMouseMove = (e: MouseEvent) => {
       if (isDragging) {
-        onUpdateState({
-          x: Math.max(8, Math.min(window.innerWidth - 320, e.clientX - dragOffset.x)),
-          y: Math.max(50, Math.min(window.innerHeight - 340, e.clientY - dragOffset.y)),
-        });
+        onUpdateState(clampScopePosition(e.clientX - dragOffset.x, e.clientY - dragOffset.y, getHeight()));
       }
     };
     const handleTouchMove = (e: TouchEvent) => {
       if (isDragging && e.touches.length === 1) {
-        onUpdateState({
-          x: Math.max(8, Math.min(window.innerWidth - 320, e.touches[0].clientX - dragOffset.x)),
-          y: Math.max(50, Math.min(window.innerHeight - 340, e.touches[0].clientY - dragOffset.y)),
-        });
+        onUpdateState(
+          clampScopePosition(e.touches[0].clientX - dragOffset.x, e.touches[0].clientY - dragOffset.y, getHeight())
+        );
       }
     };
     const handleEnd = () => {
@@ -252,22 +277,20 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
     };
   }, [isDragging, dragOffset, onUpdateState, state.x, state.y]);
 
-  const safeWidth = typeof window !== 'undefined' ? Math.min(384, window.innerWidth - 20) : 364;
-  const clampedLeft =
-    typeof window !== 'undefined'
-      ? Math.max(10, Math.min(state.x, Math.max(10, window.innerWidth - safeWidth - 10)))
-      : Math.max(10, state.x);
-  const clampedTop =
-    typeof window !== 'undefined'
-      ? Math.max(60, Math.min(state.y, Math.max(60, window.innerHeight - 420)))
-      : Math.max(60, state.y);
+  const safeWidth = getScopeWidth();
+  const { x: clampedLeft, y: clampedTop } = clampScopePosition(
+    state.x,
+    state.y,
+    containerRef.current?.offsetHeight || 408
+  );
 
   return (
     <div
+      ref={containerRef}
       onMouseDown={handleMouseDown}
       onTouchStart={handleTouchStart}
       style={{ left: `${clampedLeft}px`, top: `${clampedTop}px`, width: `${safeWidth}px` }}
-      className="fixed z-40 max-w-[calc(100vw-20px)] bg-gradient-to-b from-[#172033] via-[#0b111e] to-[#050811] p-3 rounded-[22px] shadow-[0_24px_60px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.18)] border-[3px] border-slate-700/80 border-b-[7px] border-b-black ring-1 ring-cyan-500/35 select-none cursor-grab active:cursor-grabbing font-mono touch-none overflow-hidden"
+      className="fixed z-40 max-w-[calc(100vw-20px)] bg-gradient-to-b from-[#172033] via-[#0b111e] to-[#050811] p-2.5 sm:p-3 rounded-[22px] shadow-[0_24px_60px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.18)] border-[3px] border-slate-700/80 border-b-[7px] border-b-black ring-1 ring-cyan-500/35 select-none cursor-grab active:cursor-grabbing font-mono touch-none overflow-hidden"
     >
       {/* Scope Header */}
       <div className="flex items-center justify-between pb-2 border-b border-slate-800 text-cyan-400 text-xs font-display font-bold tracking-wider">
@@ -336,10 +359,10 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
       </div>
 
       {/* Scope Controls */}
-      <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-        <div className="bg-slate-950/80 p-2 rounded-lg border border-slate-800 flex flex-col gap-1.5 min-w-0">
+      <div className="mt-2.5 grid grid-cols-2 gap-1.5 sm:gap-2 text-xs">
+        <div className="bg-slate-950/80 p-1.5 sm:p-2 rounded-lg border border-slate-800 flex flex-col gap-1.5 min-w-0">
           <span className="text-slate-400 text-[10px] leading-none">Volts / Div</span>
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid grid-cols-4 gap-0.5 sm:gap-1">
             {[0.5, 1.0, 2.0, 5.0].map((v) => (
               <button
                 key={v}
@@ -347,7 +370,7 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
                   soundFX.playDialTick();
                   onUpdateState({ voltsDiv: v });
                 }}
-                className={`game-btn px-1 py-1 rounded-lg border-b-[3px] text-[10px] font-bold text-center truncate ${
+                className={`game-btn px-0.5 sm:px-1 py-1 rounded-lg border-b-[3px] text-[9px] sm:text-[10px] font-bold text-center truncate ${
                   state.voltsDiv === v ? 'game-btn-cyan' : 'game-btn-slate'
                 }`}
               >
@@ -357,9 +380,9 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
           </div>
         </div>
 
-        <div className="bg-slate-950/80 p-2 rounded-lg border border-slate-800 flex flex-col gap-1.5 min-w-0">
+        <div className="bg-slate-950/80 p-1.5 sm:p-2 rounded-lg border border-slate-800 flex flex-col gap-1.5 min-w-0">
           <span className="text-slate-400 text-[10px] leading-none">Time / Div</span>
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid grid-cols-4 gap-0.5 sm:gap-1">
             {[5, 10, 50, 200].map((t) => (
               <button
                 key={t}
@@ -367,7 +390,7 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
                   soundFX.playDialTick();
                   onUpdateState({ timeDivMs: t });
                 }}
-                className={`game-btn px-1 py-1 rounded-lg border-b-[3px] text-[10px] font-bold text-center truncate ${
+                className={`game-btn px-0.5 sm:px-1 py-1 rounded-lg border-b-[3px] text-[9px] sm:text-[10px] font-bold text-center truncate ${
                   state.timeDivMs === t ? 'game-btn-cyan' : 'game-btn-slate'
                 }`}
               >
@@ -379,8 +402,8 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
       </div>
 
       {/* Trigger */}
-      <div className="mt-2 grid grid-cols-[auto_1fr_1fr_auto_auto_auto] items-center gap-1 bg-slate-950/80 p-2 rounded-lg border border-slate-800 text-[10px] font-bold">
-        <span className="text-slate-400 font-normal pr-1">Trigger</span>
+      <div className="mt-2 grid grid-cols-[auto_1fr_1fr_auto_auto_auto] items-center gap-1 bg-slate-950/80 p-1.5 sm:p-2 rounded-lg border border-slate-800 text-[9px] sm:text-[10px] font-bold">
+        <span className="text-slate-400 font-normal pr-0.5 sm:pr-1">Trigger</span>
         <button
           onClick={() => {
             soundFX.playDialTick();
@@ -404,7 +427,7 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
         <button
           onClick={() => stepTriggerLevel(-1)}
           aria-label="Lower trigger level"
-          className="game-btn game-btn-slate px-2.5 py-1 rounded-lg border-b-[3px]"
+          className="game-btn game-btn-slate px-2 sm:px-2.5 py-1 rounded-lg border-b-[3px]"
         >
           −
         </button>
@@ -414,14 +437,14 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
             onUpdateState({ triggerLevel: null });
           }}
           title="Set the level to the middle of the signal"
-          className="min-w-[46px] py-1 text-orange-300 text-center"
+          className="min-w-[38px] sm:min-w-[46px] py-1 text-orange-300 text-center"
         >
           {state.triggerLevel === null ? '50%' : `${state.triggerLevel.toFixed(2)}V`}
         </button>
         <button
           onClick={() => stepTriggerLevel(1)}
           aria-label="Raise trigger level"
-          className="game-btn game-btn-slate px-2.5 py-1 rounded-lg border-b-[3px]"
+          className="game-btn game-btn-slate px-2 sm:px-2.5 py-1 rounded-lg border-b-[3px]"
         >
           +
         </button>

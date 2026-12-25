@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   REAL_EXPERIMENTS,
   RealExperiment,
@@ -10,6 +10,7 @@ import {
 import { billingService, SENSORS_PACK_ID } from '../services/billingService';
 import { soundFX } from '../audio/SoundFX';
 import { adService } from '../services/adService';
+import { NativeAdCard } from './NativeAdCard';
 import { NativeBridge } from '../utils/nativeBridge';
 import { useI18n } from '../services/i18nService';
 import confetti from 'canvas-confetti';
@@ -83,6 +84,7 @@ export const RealLabModal: React.FC<RealLabModalProps> = ({
   const [rewardError, setRewardError] = useState<string | null>(null);
   const [guideExp, setGuideExp] = useState<RealExperiment | null>(null);
   const [checkedSteps, setCheckedSteps] = useState<number[]>([]);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
   // Reactive entitlement tick — updates immediately when Pro or Power & Sensors Pack is bought
   const [, setEntitlementTick] = useState(0);
 
@@ -467,20 +469,23 @@ export const RealLabModal: React.FC<RealLabModalProps> = ({
         </div>
 
         {/* Experiments Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 overflow-y-auto pr-1 flex-1 max-h-[60vh] scrollbar-thin scrollbar-thumb-amber-500/30">
+        <div
+          ref={listScrollRef}
+          className="grid grid-cols-1 md:grid-cols-2 gap-3.5 overflow-y-auto pr-1 flex-1 max-h-[60vh] scrollbar-thin scrollbar-thumb-amber-500/30"
+        >
           {filteredExperiments.length === 0 ? (
             <div className="col-span-full py-12 text-center text-slate-400 text-xs">
               {t.noExperimentsFound}
             </div>
           ) : (
-            filteredExperiments.map((exp) => {
+            filteredExperiments.map((exp, index) => {
               const loc = getLocalizedExperiment(exp, lang);
               const isLocked = !canAccessRealExperiment(exp);
               const isSensorsPackItem = exp.packId === SENSORS_PACK_ID;
 
               return (
+                <React.Fragment key={exp.id}>
                 <div
-                  key={exp.id}
                   className={`border rounded-2xl p-4 flex flex-col justify-between gap-3 transition-all duration-200 shadow-lg group ${
                     isLocked
                       ? isSensorsPackItem
@@ -635,6 +640,15 @@ export const RealLabModal: React.FC<RealLabModalProps> = ({
                     )}
                   </div>
                 </div>
+                {index === 3 && filteredExperiments.length >= 4 && (
+                  <NativeAdCard
+                    feedId="real-lab-modal"
+                    slotKey="real_lab_slot_1"
+                    layoutKey={`${activeCategory}:${searchQuery}:${filteredExperiments.length}`}
+                    scrollContainerRef={listScrollRef}
+                  />
+                )}
+                </React.Fragment>
               );
             })
           )}
