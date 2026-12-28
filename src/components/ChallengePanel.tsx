@@ -28,10 +28,14 @@ import {
 
 interface ChallengePanelProps {
   level: ChallengeLevel;
+  /** The simulation was run on this level's board, not on the circuit that was open before it */
+  isLive: boolean;
   simulation: SimulationResult;
   components: CircuitComponent[];
   wires: CircuitWire[];
   onResetLevel: () => void;
+  /** The puzzle was just solved and its result card is opening */
+  onSolved?: () => void;
   onNextLevel: () => void;
   hasNextLevel: boolean;
   isPro?: boolean;
@@ -42,10 +46,12 @@ interface ChallengePanelProps {
 
 export const ChallengePanel: React.FC<ChallengePanelProps> = ({
   level,
+  isLive,
   simulation,
   components,
   wires,
   onResetLevel,
+  onSolved,
   onNextLevel,
   hasNextLevel,
   isPro = false,
@@ -76,10 +82,10 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
 
   // Track if any component blew up during this mission attempt (affects 3-star rating)
   useEffect(() => {
-    if (simulation.blownComponents.size > 0 || simulation.hasShortCircuit) {
+    if (isLive && (simulation.blownComponents.size > 0 || simulation.hasShortCircuit)) {
       setHadBlownInMission(true);
     }
-  }, [simulation.blownComponents.size, simulation.hasShortCircuit]);
+  }, [isLive, simulation.blownComponents.size, simulation.hasShortCircuit]);
 
   // Pause banner whenever a challenge modal is open to prevent accidental clicks
   useEffect(() => {
@@ -127,9 +133,10 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
 
   // Handle Level Victory trigger
   useEffect(() => {
-    if (validation.completed && !hasTriggeredVictory) {
+    if (isLive && validation.completed && !hasTriggeredVictory) {
       setHasTriggeredVictory(true);
       setShowVictoryModal(true);
+      onSolved?.();
       soundFX.playVictory();
       NativeBridge.haptic('success');
 
@@ -186,7 +193,7 @@ export const ChallengePanel: React.FC<ChallengePanelProps> = ({
     } else if (!validation.completed && hasTriggeredVictory) {
       setHasTriggeredVictory(false);
     }
-  }, [validation.completed, hasTriggeredVictory, currentLevelIndex, isPro, hasNextLevel, hadBlownInMission, level.id, unlockedHints]);
+  }, [isLive, onSolved, validation.completed, hasTriggeredVictory, currentLevelIndex, isPro, hasNextLevel, hadBlownInMission, level.id, unlockedHints]);
 
   // Reset victory flag when level changes
   useEffect(() => {

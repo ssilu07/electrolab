@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { near, part, simulate, wire } from './helpers.mjs';
+import { load, near, part, simulate, wire } from './helpers.mjs';
+
+const { MnaCircuitSolver } = await load('/src/engine/MnaSolver.ts');
 
 const battery = part('b', 'battery', { voltage: 9 });
 const R = (id, resistance) => part(id, 'resistor', { resistance });
@@ -97,4 +99,39 @@ test('Darlington pair is fully off below two junction drops and on above', () =>
     if (on) assert.ok(r.v('q2:c') < 1.5, `collector at ${r.v('q2:c')}V`);
     else assert.ok(r.v('q2:c') > 8.9, `collector at ${r.v('q2:c')}V`);
   }
+});
+
+/** Runs a circuit for the given real seconds at 60 calls a second */
+function runFor(solver, components, wires, seconds, willItBlow = true) {
+  let sim;
+  for (let i = 0; i < seconds * 60; i++) sim = solver.step(components, wires, { willItBlow, elapsed: 1 / 60 });
+  return sim;
+}
+
+test('a battery left shorted swells, bursts and can be replaced', () => {
+  const solver = new MnaCircuitSolver();
+  const cs = [battery];
+  const ws = wire(['b:pos', 'b:neg']);
+  const warm = runFor(solver, cs, ws, 2);
+  assert.ok(warm.hasShortCircuit && !warm.blownComponents.has('b'));
+  near(warm.batteryHeat.get('b'), 2 / 3.5, 0.05);
+  const burst = runFor(solver, cs, ws, 2);
+  assert.ok(burst.blownComponents.has('b'));
+  assert.match(solver.getBlownReason('b'), /short/i);
+  solver.repairComponent('b');
+  assert.ok(!runFor(solver, cs, ws, 1).blownComponents.has('b'), 'a new battery starts cold');
+});
+
+test('a battery cools when the short is removed in time, and never bursts with explosions off', () => {
+  const solver = new MnaCircuitSolver();
+  runFor(solver, [battery], wire(['b:pos', 'b:neg']), 3);
+  const cooled = runFor(solver, [battery], [], 7);
+  assert.equal(cooled.batteryHeat.size, 0);
+  assert.ok(!cooled.blownComponents.has('b'));
+  assert.ok(!runFor(new MnaCircuitSolver(), [battery], wire(['b:pos', 'b:neg']), 10, false).blownComponents.has('b'));
+});
+
+test('a battery feeding a normal load stays cold', () => {
+  const sim = runFor(new MnaCircuitSolver(), [battery, R('r1', 100)], wire(['b:pos', 'r1:p1'], ['r1:p2', 'b:neg']), 5);
+  assert.equal(sim.batteryHeat.size, 0);
 });

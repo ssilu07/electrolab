@@ -15,10 +15,11 @@ import { COMPONENT_REGISTRY, getComponentPins } from './engine/ComponentRegistry
 import { MnaCircuitSolver } from './engine/MnaSolver';
 import { meterSample, meterSource, SampleBuffer, SIM_DT } from './engine/instruments';
 import { ParticleSystem } from './engine/Particles';
-import { CanvasRenderer } from './rendering/CanvasRenderer';
+import { CanvasRenderer, type RenderContext } from './rendering/CanvasRenderer';
 import { GLASS_THEMES } from './theme/glassTheme';
 import { soundFX } from './audio/SoundFX';
 import { CHALLENGE_LEVELS } from './data/challenges';
+import { getWireLayout } from './rendering/wireRouter';
 import { PRESET_CIRCUITS } from './data/presets';
 import { REAL_EXPERIMENTS, RealExperiment, getLocalizedExperiment } from './data/realExperiments';
 import { i18n } from './services/i18nService';
@@ -43,6 +44,7 @@ import { adService } from './services/adService';
 import { playStoreService } from './services/playStoreService';
 import { notificationService } from './services/notificationService';
 import { ToastContainer } from './components/Toast';
+import { getPerfTier } from './utils/devicePerf';
 import { NativeBridge } from './utils/nativeBridge';
 import { gameProgressService } from './services/gameProgressService';
 import { useCircuitHistory, CircuitSnapshot } from './hooks/useCircuitHistory';
@@ -56,6 +58,7 @@ import {
   RotateCw,
   Copy,
   Trash2,
+  Gauge,
   Wrench,
   MousePointer,
   GitCommit,
@@ -121,11 +124,15 @@ const CyberGlassLoader: React.FC<{ label?: string; overlay?: boolean }> = ({
   </div>
 );
 
+/** Which board each simulation result was worked out for */
+const simulatedBoard = new WeakMap<SimulationResult, CircuitComponent[]>();
+
 function getResponsiveCamera(
   isTutorial = false,
   comps?: CircuitComponent[],
   gridSize: number = 24,
-  avoidPanel = false // keep the circuit clear of the open real-experiment panel
+  avoidPanel = false, // keep the circuit clear of the open real-experiment panel
+  wires: CircuitWire[] = []
 ): { pan: { x: number; y: number }; zoom: number } {
   const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const h = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -175,6 +182,14 @@ function getResponsiveCamera(
         maxY = Math.max(maxY, py + 22);
       }
     }
+    for (const route of getWireLayout(comps, wires, 'cables').routes.values()) {
+      for (const p of route.points) {
+        minX = Math.min(minX, p.x * gridSize - 8);
+        maxX = Math.max(maxX, p.x * gridSize + 8);
+        minY = Math.min(minY, p.y * gridSize - 8);
+        maxY = Math.max(maxY, p.y * gridSize + 8);
+      }
+    }
 
     const bboxW = Math.max(120, maxX - minX);
     const bboxH = Math.max(96, maxY - minY);
@@ -218,6 +233,9 @@ function shouldRunInitialTutorial(): boolean {
 
 type ProbeState = MultimeterState['redProbe'];
 
+/** Loose multimeter probes lie above the meter, or below it when it sits near the top */
+const probeRestY = (meterY: number) => (meterY > window.innerHeight / 2 ? meterY - 60 : meterY + 220);
+
 /** Moves an unclipped probe to a screen position; a clipped one stays on its pin */
 function restProbe(
   probe: ProbeState,
@@ -235,6 +253,9 @@ function restProbe(
 
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  /** Mat or grid behind the circuit canvas */
+  const boardCanvasRef = useRef<HTMLCanvasElement>(null);
+  const lastFrameRef = useRef<RenderContext | null>(null);
 
   // Core Simulation & Rendering instances
   const solverRef = useRef<MnaCircuitSolver>(new MnaCircuitSolver());
@@ -259,6 +280,10 @@ export function App() {
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [gameMode, setGameMode] = useState<'sandbox' | 'challenge'>('sandbox');
   const [currentLevelIndex, setCurrentLevelIndex] = useState<number>(0);
+  /** Puzzle whose parts are on the board; null while another circuit is */
+  const [loadedLevelId, setLoadedLevelId] = useState<string | null>(null);
+  /** The user's own circuit, kept while a puzzle is on the board */
+  const ownCircuitRef = useRef<CircuitSnapshot | null>(null);
 
   // Circuit components & wires
   const [components, setComponents] = useState<CircuitComponent[]>([]);
@@ -356,6 +381,8 @@ export function App() {
     []
   );
 
+  const clearToasts = useCallback(() => setToasts([]), []);
+
   const triggerScreenShake = useCallback(() => {
     setIsScreenShaking(false);
     requestAnimationFrame(() => setIsScreenShaking(true));
@@ -378,8 +405,8 @@ export function App() {
   // Instruments State
   const [multimeter, setMultimeter] = useState<MultimeterState>({
     enabled: false,
-    x: 60,
-    y: 90,
+    x: 8,
+    y: Math.max(90, window.innerHeight - 330),
     mode: 'voltage_dc',
     redProbe: { x: 100, y: 300, attachedPinId: null },
     blackProbe: { x: 150, y: 300, attachedPinId: null },
@@ -709,6 +736,7 @@ export function App() {
           if (payload.presetId) {
             const found = PRESET_CIRCUITS.find((p) => p.id === payload.presetId);
             if (found) {
+              setGameMode('sandbox');
               setComponents(found.components);
               setWires(found.wires);
               setActiveScreen('circuit');
@@ -771,7 +799,7 @@ export function App() {
     if (shouldRunInitialTutorial()) {
       setComponents(TUTORIAL_CIRCUIT.components);
       setWires(TUTORIAL_CIRCUIT.wires);
-      const cam = getResponsiveCamera(true, TUTORIAL_CIRCUIT.components, gridSize);
+      const cam = getResponsiveCamera(true, TUTORIAL_CIRCUIT.components, gridSize, false, TUTORIAL_CIRCUIT.wires);
       setPan(cam.pan);
       setZoom(cam.zoom);
       hasRestoredInitialRef.current = true;
@@ -785,7 +813,7 @@ export function App() {
         if (Array.isArray(parsed.components) && Array.isArray(parsed.wires)) {
           setComponents(parsed.components);
           setWires(parsed.wires);
-          const cam = getResponsiveCamera(false, parsed.components, gridSize);
+          const cam = getResponsiveCamera(false, parsed.components, gridSize, false, parsed.wires);
           setPan(cam.pan);
           setZoom(cam.zoom);
           if (parsed.viewMode === '3d' || parsed.viewMode === 'workbench' || parsed.viewMode === 'schematic') {
@@ -801,7 +829,7 @@ export function App() {
     const defaultPreset = PRESET_CIRCUITS[0];
     setComponents(defaultPreset.components);
     setWires(defaultPreset.wires);
-    const defaultCam = getResponsiveCamera(false, defaultPreset.components, gridSize);
+    const defaultCam = getResponsiveCamera(false, defaultPreset.components, gridSize, false, defaultPreset.wires);
     setPan(defaultCam.pan);
     setZoom(defaultCam.zoom);
     hasRestoredInitialRef.current = true;
@@ -844,7 +872,7 @@ export function App() {
     solverRef.current.reset();
     particleSystemRef.current.clear();
     prevBlownRef.current.clear();
-    const cam = getResponsiveCamera(true, TUTORIAL_CIRCUIT.components, gridSize);
+    const cam = getResponsiveCamera(true, TUTORIAL_CIRCUIT.components, gridSize, false, TUTORIAL_CIRCUIT.wires);
     setPan(cam.pan);
     setZoom(cam.zoom);
     setIsSimulating(true);
@@ -874,7 +902,7 @@ export function App() {
     setWiringFromPinId(null);
     solverRef.current.reset();
     particleSystemRef.current.clear();
-    const cam = getResponsiveCamera(false, defaultPreset.components, gridSize);
+    const cam = getResponsiveCamera(false, defaultPreset.components, gridSize, false, defaultPreset.wires);
     setPan(cam.pan);
     setZoom(cam.zoom);
   }, []);
@@ -884,16 +912,29 @@ export function App() {
     if (gameMode === 'challenge') {
       const lvl = CHALLENGE_LEVELS[currentLevelIndex];
       if (lvl) {
+        ownCircuitRef.current ??= { components: componentsRef.current, wires: wiresRef.current };
+        clearHistory(); // Undo must not bring parts of another board into the puzzle
         setComponents(lvl.initialComponents);
         setWires(lvl.initialWires);
+        setLoadedLevelId(lvl.id);
         setSelectedComponentId(null);
         setWiringFromPinId(null);
         solverRef.current.reset();
         particleSystemRef.current.clear();
+        prevBlownRef.current.clear();
         addToast('info', lvl.title, lvl.targetGoal, undefined, 2500);
       }
+    } else {
+      setLoadedLevelId(null);
+      ownCircuitRef.current = null;
     }
-  }, [gameMode, currentLevelIndex, addToast]);
+  }, [gameMode, currentLevelIndex, addToast, clearHistory]);
+
+  /** Ends a puzzle because another circuit is about to be put on the board */
+  const leavePuzzle = useCallback(() => {
+    setGameMode('sandbox');
+    setActiveScreen((prev) => (prev === 'challenges' ? '3d' : prev));
+  }, []);
 
   const handleSelectRealExperiment = useCallback(
     (exp: RealExperiment, mode: 'workbench' | '3d' = 'workbench') => {
@@ -935,7 +976,7 @@ export function App() {
     const observer = new ResizeObserver(() => {
       const now = cameraRef.current;
       if (fitted && (now.pan !== fitted.pan || now.zoom !== fitted.zoom)) return;
-      fitted = getResponsiveCamera(false, componentsRef.current, gridSize, true);
+      fitted = getResponsiveCamera(false, componentsRef.current, gridSize, true, wiresRef.current);
       setPan(fitted.pan);
       setZoom(fitted.zoom);
     });
@@ -977,10 +1018,26 @@ export function App() {
       }
     }
 
+    // Back from a puzzle: the user's own circuit returns to the board
+    const own = ownCircuitRef.current;
+    if (own && (screen === 'circuit' || screen === '3d')) {
+      ownCircuitRef.current = null;
+      componentsRef.current = own.components;
+      wiresRef.current = own.wires;
+      setComponents(own.components);
+      setWires(own.wires);
+      setSelectedComponentId(null);
+      setWiringFromPinId(null);
+      clearHistory();
+      solverRef.current.reset();
+      particleSystemRef.current.clear();
+      prevBlownRef.current.clear();
+    }
+
     if (screen === 'circuit') {
       setViewMode('workbench');
       setGameMode('sandbox');
-      const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize, true);
+      const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize, true, wiresRef.current);
       setPan(cam.pan);
       setZoom(cam.zoom);
     } else if (screen === '3d') {
@@ -992,7 +1049,7 @@ export function App() {
     } else if (screen === 'presets') {
       setShowPresetsModal(true);
     }
-  }, [tutorialActive]);
+  }, [tutorialActive, clearHistory]);
 
   const handleToggleMute = useCallback(() => {
     setIsMuted((prev) => {
@@ -1042,8 +1099,8 @@ export function App() {
     if (!multimeter.enabled) return;
     setMultimeter((prev) => ({
       ...prev,
-      redProbe: restProbe(prev.redProbe, prev.x + 70, prev.y + 400, panZoomRef.current),
-      blackProbe: restProbe(prev.blackProbe, prev.x + 180, prev.y + 400, panZoomRef.current),
+      redProbe: restProbe(prev.redProbe, prev.x + 70, probeRestY(prev.y), panZoomRef.current),
+      blackProbe: restProbe(prev.blackProbe, prev.x + 180, probeRestY(prev.y), panZoomRef.current),
     }));
   }, [multimeter.enabled]);
 
@@ -1111,7 +1168,8 @@ export function App() {
         return;
       }
 
-      const dt = Math.min(0.033, (currentTime - lastTime) / 1000);
+      const elapsed = Math.min(0.2, (currentTime - lastTime) / 1000);
+      const dt = Math.min(0.033, elapsed);
       lastTime = currentTime;
 
       let sim = simResultRef.current;
@@ -1139,10 +1197,12 @@ export function App() {
           },
           subSteps: 10,
           willItBlow: willItBlow && !shieldActive,
+          elapsed,
           oscilloscopeProbePinId: oscilloscope.enabled ? oscilloscope.probe.attachedPinId : null,
           oscilloscopeGroundPinId: oscilloscope.enabled ? oscilloscope.groundProbe.attachedPinId : null,
         });
         simResultRef.current = sim;
+        simulatedBoard.set(sim, components);
 
         // Throttle React UI state sync to ~12.5 Hz (every 80ms) so Canvas runs at 60 FPS without 60x/s full React re-renders
         const urgentChange =
@@ -1170,7 +1230,7 @@ export function App() {
           for (const blownId of newlyBlown) {
             const comp = components.find((c) => c.id === blownId);
             if (comp) {
-              particleSystemRef.current.triggerExplosion(comp.x * gridSize, comp.y * gridSize);
+              particleSystemRef.current.triggerExplosion(comp.x * gridSize, comp.y * gridSize, '#f97316', comp.type === 'battery' ? 1.6 : 1);
               spawnFloatingPopup('OVERLOAD!', comp.x * gridSize * zoom + pan.x, comp.y * gridSize * zoom + pan.y - 24, 'danger');
               const reason = solverRef.current.getBlownReason(blownId) || 'Overcurrent explosion';
               addToast(
@@ -1219,6 +1279,11 @@ export function App() {
           for (const comp of components) {
             if (sim.blownComponents.has(comp.id)) {
               particleSystemRef.current.triggerLingeringSmoke(comp.x * gridSize, comp.y * gridSize);
+            } else if (comp.type === 'battery') {
+              const heat = sim.batteryHeat?.get(comp.id) ?? 0;
+              if (heat > 0.1) {
+                particleSystemRef.current.triggerOverheatSmoke(comp.x * gridSize, (comp.y - 1) * gridSize, 0.7 + heat * 0.4);
+              }
             } else if (willItBlow) {
               if (comp.type === 'led') {
                 const ledCurrent = Math.abs(sim.branchCurrents.get(comp.id) ?? 0);
@@ -1252,9 +1317,13 @@ export function App() {
         return;
       }
 
-      if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
+      // Draw at the screen's own resolution (within what the GPU can take) so parts and text are crisp
+      const pixelRatio = Math.min(window.devicePixelRatio || 1, { low: 1.25, mid: 2, high: 2.5 }[getPerfTier()]);
+      const pixelWidth = Math.round(window.innerWidth * pixelRatio);
+      const pixelHeight = Math.round(window.innerHeight * pixelRatio);
+      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+        canvas.width = pixelWidth;
+        canvas.height = pixelHeight;
       }
 
       const ctx = canvas.getContext('2d');
@@ -1263,9 +1332,9 @@ export function App() {
         return;
       }
 
-      particleSystemRef.current.update(dt, wires, pinMap, gridSize);
+      particleSystemRef.current.update(dt);
 
-      rendererRef.current.render({
+      const frame: RenderContext = {
         ctx,
         components,
         wires,
@@ -1282,7 +1351,11 @@ export function App() {
         oscilloscope,
         particleSystem: particleSystemRef.current,
         draggedProbe: draggingProbeRef.current,
-      });
+        pixelRatio,
+        boardCanvas: boardCanvasRef.current,
+      };
+      lastFrameRef.current = frame;
+      rendererRef.current.render(frame);
 
       animId = requestAnimationFrame(loop);
     };
@@ -1364,9 +1437,11 @@ export function App() {
       const owner = probe.attachedPinId?.split(':')[0];
       const comp = components.find((c) => c.id === owner);
       const pin = comp && getComponentPins(comp).find((p) => p.id === probe.attachedPinId);
-      return pin
-        ? Math.hypot(world.x - pin.x * gridSize, world.y - pin.y * gridSize)
-        : Math.hypot(world.x - probe.x, world.y - probe.y);
+      const tip = pin ? { x: pin.x * gridSize, y: pin.y * gridSize } : probe;
+      // Anywhere along the handle, which hangs below the tip
+      const along = Math.max(0, Math.min(60, world.y - tip.y));
+      // The handle is narrower than the tip's target, to leave the pins beside it reachable
+      return Math.hypot((world.x - tip.x) * (along > 0 ? 1.8 : 1), world.y - tip.y - along);
     };
 
     // 1. Check if clicking multimeter probes directly on canvas
@@ -1954,13 +2029,28 @@ export function App() {
   }, [popRedo]);
 
   // 1-Click High-Res PNG Circuit Blueprint Export
-  const handleExportImage = () => {
+  /** The circuit as it is on screen, with the board that the page keeps on a canvas of its own */
+  const getBoardPicture = (): HTMLCanvasElement | null => {
     const canvas = canvasRef.current;
+    const frame = lastFrameRef.current;
+    if (!canvas || !frame) return null;
+    const picture = document.createElement('canvas');
+    picture.width = canvas.width;
+    picture.height = canvas.height;
+    const ctx = picture.getContext('2d');
+    if (!ctx) return null;
+    rendererRef.current.render({ ...frame, ctx, boardCanvas: null });
+    return picture;
+  };
+
+  const handleExportImage = () => {
+    const canvas = getBoardPicture();
     if (!canvas) return;
 
     try {
       // Create watermark download
       const exportCanvas = document.createElement('canvas');
+      const scale = canvas.width / window.innerWidth;
       exportCanvas.width = canvas.width;
       exportCanvas.height = canvas.height;
       const expCtx = exportCanvas.getContext('2d');
@@ -1968,28 +2058,31 @@ export function App() {
 
       // Copy rendered board
       expCtx.drawImage(canvas, 0, 0);
+      expCtx.scale(scale, scale);
+      const width = exportCanvas.width / scale;
+      const height = exportCanvas.height / scale;
 
       // Render sleek blueprint footer banner
       expCtx.fillStyle = 'rgba(5, 8, 17, 0.85)';
-      expCtx.fillRect(0, exportCanvas.height - 40, exportCanvas.width, 40);
+      expCtx.fillRect(0, height - 40, width, 40);
       expCtx.strokeStyle = '#06b6d4';
       expCtx.lineWidth = 1.5;
       expCtx.beginPath();
-      expCtx.moveTo(0, exportCanvas.height - 40);
-      expCtx.lineTo(exportCanvas.width, exportCanvas.height - 40);
+      expCtx.moveTo(0, height - 40);
+      expCtx.lineTo(width, height - 40);
       expCtx.stroke();
 
       expCtx.fillStyle = '#ffffff';
       expCtx.font = 'bold 12px "JetBrains Mono", monospace';
-      expCtx.fillText('ELECTROLAB v1.0 — CIRCUIT BLUEPRINT', 20, exportCanvas.height - 15);
+      expCtx.fillText(width < 640 ? 'ELECTROLAB' : 'ELECTROLAB v1.0 — CIRCUIT BLUEPRINT', 20, height - 15);
 
       expCtx.fillStyle = '#38bdf8';
       expCtx.font = '10px "JetBrains Mono", monospace';
       expCtx.textAlign = 'right';
       expCtx.fillText(
         `COMPONENTS: ${components.length} | WIRES: ${wires.length} | ${new Date().toLocaleDateString()}`,
-        exportCanvas.width - 20,
-        exportCanvas.height - 15
+        width - 20,
+        height - 15
       );
 
       const url = exportCanvas.toDataURL('image/png');
@@ -2142,14 +2235,11 @@ export function App() {
       {/* Main Viewport: Instruments Studio + Persistent 3D WebGL Lab + 2D Workbench Canvas */}
       {activeScreen === 'instruments' && (
         <div
-          className="w-full h-full pt-16 overflow-y-auto"
+          className="w-full h-full pt-16 overflow-y-auto wood-bench"
           style={{ paddingBottom: 'calc(var(--ad-banner-height, 0px) + 104px)' }}
         >
           <Suspense fallback={<CyberGlassLoader label="Loading Instruments Studio..." />}>
             <InstrumentsDashboard
-              simulation={simResult}
-              isSimulating={isSimulating}
-              onToggleSimulate={() => setIsSimulating((prev) => !prev)}
               isPro={isPro}
               onOpenProModal={() => setShowProModal(true)}
             />
@@ -2183,11 +2273,23 @@ export function App() {
               onRegisterPinProjector={handleRegister3DPinProjector}
               isSimulating={isSimulating}
               isPaused={!is3DVisible || hasOverlayModal || showSettingsDrawer}
+              multimeter={activeScreen === '3d' ? multimeter : undefined}
+              onAttachProbe={(probe, pinId) =>
+                setMultimeter((prev) => {
+                  const key = probe === 'red' ? 'redProbe' : 'blackProbe';
+                  return { ...prev, [key]: { ...prev[key], attachedPinId: pinId } };
+                })
+              }
             />
           </Suspense>
         </div>
       )}
 
+      {activeScreen !== 'instruments' && !is3DVisible && (
+        <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
+          <canvas ref={boardCanvasRef} className="absolute max-w-none" />
+        </div>
+      )}
       {activeScreen !== 'instruments' && !is3DVisible && (
         <canvas
           ref={canvasRef}
@@ -2202,7 +2304,7 @@ export function App() {
           onDragOver={handleDragOver}
           onDrop={handleDrop}
           onContextMenu={(e) => e.preventDefault()}
-          className="block w-full h-full cursor-crosshair touch-none select-none"
+          className="relative block w-full h-full cursor-crosshair touch-none select-none"
         />
       )}
 
@@ -2254,7 +2356,8 @@ export function App() {
       {(activeScreen === '3d' || viewMode === '3d') && !tutorialActive && (
         <div
           style={{
-            top: 'calc(max(6px, env(safe-area-inset-top, 0px)) + 102px)',
+            // Below the mission card while a puzzle is open
+            top: `calc(max(6px, env(safe-area-inset-top, 0px)) + ${gameMode === 'challenge' ? 130 : 102}px)`,
             borderColor: GLASS_THEMES[glassTheme].borderColor,
           }}
           className="fixed right-3 sm:right-4 z-20 flex flex-col gap-1.5 bg-slate-950/85 backdrop-blur-2xl border p-1.5 rounded-2xl shadow-2xl pointer-events-auto"
@@ -2288,6 +2391,24 @@ export function App() {
           </button>
 
           <div className="h-px bg-white/10 mx-1" />
+
+          {activeScreen === '3d' && (
+            <button
+              onClick={() => {
+                soundFX.playClick();
+                NativeBridge.haptic('light');
+                setMultimeter((prev) => ({ ...prev, enabled: !prev.enabled }));
+              }}
+              className={`min-w-[40px] min-h-[40px] p-2 rounded-xl transition flex items-center justify-center active:scale-95 ${
+                multimeter.enabled ? 'bg-amber-400 text-slate-950' : 'text-slate-200 hover:bg-white/10'
+              }`}
+              title="Multimeter (M)"
+              aria-label="Multimeter"
+              aria-pressed={multimeter.enabled}
+            >
+              <Gauge className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             onClick={() => {
@@ -2449,7 +2570,7 @@ export function App() {
             onClick={() => {
               soundFX.playClick();
               NativeBridge.haptic('light');
-              const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize, true);
+              const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize, true, wiresRef.current);
               setPan(cam.pan);
               setZoom(cam.zoom);
             }}
@@ -2666,7 +2787,7 @@ export function App() {
           </button>
           <button
             onClick={() => {
-              const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize, true);
+              const cam = getResponsiveCamera(tutorialActive, componentsRef.current, gridSize, true, wiresRef.current);
               setZoom(cam.zoom);
               setPan(cam.pan);
             }}
@@ -2770,6 +2891,7 @@ export function App() {
       {(activeScreen === 'challenges' || gameMode === 'challenge') && currentChallenge && (
         <ChallengePanel
           level={currentChallenge}
+          isLive={loadedLevelId === currentChallenge.id && simulatedBoard.get(simResult) === components}
           simulation={simResult}
           components={components}
           wires={wires}
@@ -2778,7 +2900,9 @@ export function App() {
             setWires(currentChallenge.initialWires);
             solverRef.current.reset();
             particleSystemRef.current.clear();
+            prevBlownRef.current.clear();
           }}
+          onSolved={clearToasts}
           onNextLevel={() => {
             if (currentLevelIndex < CHALLENGE_LEVELS.length - 1) {
               setCurrentLevelIndex((prev) => prev + 1);
@@ -2797,9 +2921,10 @@ export function App() {
         <Suspense fallback={<CyberGlassLoader label="Loading Presets..." overlay />}>
           <PresetsModal
             onSelectPreset={(comps, wrs, presetTitle) => {
+              leavePuzzle();
               setComponents(comps);
               setWires(wrs);
-              const cam = getResponsiveCamera(false, comps, gridSize);
+              const cam = getResponsiveCamera(false, comps, gridSize, false, wrs);
               setPan(cam.pan);
               setZoom(cam.zoom);
               setActiveExperimentTitle(presetTitle || null);
@@ -2857,6 +2982,7 @@ export function App() {
             simulation={simResult}
             oscilloscopeVoltage={simResult.oscilloscopeVoltage}
             onLoadCircuit={(comps, wrs) => {
+              leavePuzzle();
               setComponents(comps);
               setWires(wrs);
               setSelectedComponentId(null);
@@ -2871,7 +2997,7 @@ export function App() {
             onOpenProModal={openProModal}
             onOpenLabReport={handleOpenLabReport}
             onExportBlueprintImage={handleExportImage}
-            canvasElement={canvasRef.current}
+            getBoardPicture={getBoardPicture}
             onPromptRating={() => setShowRatingModal(true)}
           />
         </Suspense>

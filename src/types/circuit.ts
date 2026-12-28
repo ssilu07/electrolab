@@ -112,6 +112,7 @@ export interface SimulationResult {
   activeNodeCount: number;
   timerFrequencies: Map<string, number>; // 555 component ID -> measured output frequency (Hz), only while oscillating
   simTime: number; // total simulated seconds
+  batteryHeat?: Map<string, number>; // shorted battery ID -> 0 (cool) to 1 (bursts)
 }
 
 export type ViewMode = '3d' | 'workbench' | 'schematic';
@@ -184,7 +185,7 @@ export interface ChallengeLevel {
 
 export interface Particle {
   id: number;
-  type: 'electron' | 'smoke' | 'spark' | 'explosion';
+  type: 'smoke' | 'spark' | 'explosion';
   x: number;
   y: number;
   vx: number;
@@ -194,9 +195,6 @@ export interface Particle {
   size: number;
   color: string;
   alpha: number;
-  pathWireId?: string;
-  pathT?: number; // 0..1 along wire
-  speed?: number;
   prevX?: number;
   prevY?: number;
 }

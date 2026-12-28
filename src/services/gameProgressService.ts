@@ -19,6 +19,8 @@ export interface ShopItem {
 
 export interface BoardThemeVisuals {
   id: string;
+  /** Wooden bench with a printed rubber mat instead of a flat coloured one */
+  realistic?: boolean;
   // 2D Canvas colors
   canvasBg: string;
   glowInner: string;
@@ -50,6 +52,34 @@ export interface BoardThemeVisuals {
 export const BOARD_THEME_CONFIGS: Record<string, BoardThemeVisuals> = {
   board_default: {
     id: 'board_default',
+    realistic: true,
+    canvasBg: '#24594a',
+    glowInner: 'rgba(255, 244, 214, 0.16)',
+    glowMid: 'rgba(255, 244, 214, 0.05)',
+    padRing: 'rgba(226, 240, 226, 0.3)',
+    socketHole: '#173c32',
+    railPos: 'rgba(248, 113, 113, 0.4)',
+    railNeg: 'rgba(147, 197, 253, 0.4)',
+    sceneBgHex: 0x8d8578,
+    fogHex: 0x8d8578,
+    fogDensity: 0.006,
+    matHex: 0x2f6b57,
+    matMetalness: 0,
+    matRoughness: 0.82,
+    frameHex: 0x4b5563,
+    gridPrimaryHex: 0xe2f0e2,
+    gridSecondaryHex: 0x5b8f7d,
+    gridOpacity: 0.3,
+    dotsHex: 0xe2f0e2,
+    dotsOpacity: 0.3,
+    rimLightHex: 0xdbeafe,
+    hemiSkyHex: 0xfff7ea,
+    hemiGroundHex: 0x5a4a3a,
+    hemiIntensity: 0.55,
+    keyLightIntensity: 2.3,
+  },
+  board_midnight: {
+    id: 'board_midnight',
     canvasBg: '#060a14',
     glowInner: 'rgba(14, 165, 233, 0.09)',
     glowMid: 'rgba(30, 58, 138, 0.04)',
@@ -348,8 +378,18 @@ export const SHOP_ITEMS: ShopItem[] = [
   // ---- 3D Workbench & PCB Themes ----
   {
     id: 'board_default',
+    name: 'Real Lab Bench',
+    description: 'Wooden workbench with a green anti-static mat under warm studio light.',
+    category: 'board',
+    cost: 0,
+    previewColor: '#2f6b57',
+    accentColor: '#e2f0e2',
+    badge: 'REALISTIC',
+  },
+  {
+    id: 'board_midnight',
     name: 'Midnight Obsidian',
-    description: 'Default studio dark perfboard with subtle blue glow.',
+    description: 'Dark studio perfboard with a subtle blue glow.',
     category: 'board',
     cost: 0,
     previewColor: '#060a14',
@@ -502,7 +542,7 @@ const DEFAULT_PROGRESS: GameProgressState = {
   streak: 1,
   levelStars: {},
   hapticsEnabled: true,
-  unlockedShopItems: ['wire_default', 'board_default'],
+  unlockedShopItems: ['wire_default', 'board_default', 'board_midnight'],
   equippedWireStyle: 'wire_default',
   equippedBoardStyle: 'board_default',
   overloadShieldUntil: 0,

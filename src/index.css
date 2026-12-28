@@ -390,3 +390,25 @@
 .animate-screen-shake {
   animation: screen-shake-dom 0.38s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
+
+/* Wooden bench top under the instruments: plank joints, grain, then lamp light from above */
+.wood-bench {
+  background-color: #6b4a30;
+  background-image:
+    radial-gradient(120% 70% at 50% 0%, rgba(255, 226, 178, 0.28), rgba(20, 10, 4, 0.55)),
+    repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.5) 0 2px, transparent 2px 150px),
+    repeating-linear-gradient(180.4deg, rgba(40, 20, 8, 0.16) 0 1px, transparent 1px 5px, rgba(255, 220, 170, 0.05) 5px 6px, transparent 6px 13px);
+}
+
+/* Lamp light over the cutting mat, the same as CanvasRenderer.drawBackground paints for pictures */
+.bench-lamp::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle calc(max(100vw, 100vh) * 0.72) at 50% 42%,
+    rgba(255, 240, 205, 0.16),
+    rgba(20, 30, 24, 0.04) 45%,
+    rgba(0, 8, 6, 0.5)
+  );
+}

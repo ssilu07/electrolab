@@ -2,7 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { CircuitComponent, CircuitWire, MultimeterState, SimulationResult } from '../../types/circuit';
 import { MeterReading, readMeter, SampleBuffer } from '../../engine/instruments';
 import { soundFX } from '../../audio/SoundFX';
-import { X, Volume2, Move, Pin } from 'lucide-react';
+import { X, Volume2 } from 'lucide-react';
+import { BananaJack, LCD_GHOST, LCD_INK, LCD_STYLE, RotaryKnob, SevenSegment } from './hardware';
 
 interface MultimeterProps {
   state: MultimeterState;
@@ -14,15 +15,26 @@ interface MultimeterProps {
   onClose: () => void;
 }
 
+const DIAL: { mode: MultimeterState['mode']; mark: string }[] = [
+  { mode: 'voltage_dc', mark: 'V⎓' },
+  { mode: 'voltage_ac', mark: 'V~' },
+  { mode: 'resistance', mark: 'Ω' },
+  { mode: 'continuity', mark: '·)))' },
+  { mode: 'current_ma', mark: 'mA' },
+];
+
+const getMeterWidth = (): number => Math.min(326, window.innerWidth - 16);
+
 const getBannerSafeOffset = (): number => {
   if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
   return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ad-banner-height')) || 0;
 };
 
-const clampMeterPosition = (x: number, y: number, elHeight = 350) => {
+const clampMeterPosition = (x: number, y: number, elHeight = 200) => {
   if (typeof window === 'undefined') return { x: Math.max(8, x), y: Math.max(56, y) };
-  const maxX = Math.max(8, window.innerWidth - 270);
-  const bottomReserve = 96 + getBannerSafeOffset();
+  const maxX = Math.max(8, window.innerWidth - getMeterWidth() - 8);
+  // On phones the parts button sits just above the navigation bar
+  const bottomReserve = (window.innerWidth < 640 ? 152 : 96) + getBannerSafeOffset();
   const maxY = Math.max(56, window.innerHeight - elHeight - bottomReserve);
   return {
     x: Math.max(8, Math.min(maxX, x)),
@@ -74,19 +86,19 @@ export const Multimeter: React.FC<MultimeterProps> = ({
   };
 
   const handleMouseDown = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('button, select, input')) return;
+    if ((e.target as HTMLElement).closest('button, select, input, [role="slider"]')) return;
     startDrag(e.clientX, e.clientY);
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if ((e.target as HTMLElement).closest('button, select, input')) return;
+    if ((e.target as HTMLElement).closest('button, select, input, [role="slider"]')) return;
     if (e.touches.length === 1) {
       startDrag(e.touches[0].clientX, e.touches[0].clientY);
     }
   };
 
   useEffect(() => {
-    const getHeight = () => containerRef.current?.offsetHeight || 350;
+    const getHeight = () => containerRef.current?.offsetHeight || 200;
     const handleMouseMove = (e: MouseEvent) => {
       if (isDragging) {
         onUpdateState(clampMeterPosition(e.clientX - dragOffset.x, e.clientY - dragOffset.y, getHeight()));
@@ -119,148 +131,105 @@ export const Multimeter: React.FC<MultimeterProps> = ({
   }, [isDragging, dragOffset, onUpdateState, state.x, state.y]);
 
   const selectMode = (mode: MultimeterState['mode']) => {
-    soundFX.playDialTick();
     setHeld(null); // Turning the dial releases HOLD, as on a real meter
     onUpdateState({ mode });
   };
 
-  const clampedPos = clampMeterPosition(state.x, state.y, containerRef.current?.offsetHeight || 350);
+  const clampedPos = clampMeterPosition(state.x, state.y, containerRef.current?.offsetHeight || 200);
+
+  const dialIndex = DIAL.findIndex((d) => d.mode === state.mode);
+  const pinName = (pinId: string | null) => (pinId ? pinId.split(':')[1] : 'open');
+  const probesOpen = !state.redProbe.attachedPinId || !state.blackProbe.attachedPinId;
 
   return (
     <div
       ref={containerRef}
       onMouseDown={handleMouseDown}
       onTouchStart={handleTouchStart}
-      style={{ left: `${clampedPos.x}px`, top: `${clampedPos.y}px` }}
-      className="fixed z-40 w-64 max-w-[calc(100vw-20px)] bg-gradient-to-b from-slate-900 via-slate-950 to-black p-2 rounded-[26px] shadow-[0_24px_50px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.2)] border-[5px] border-amber-500/90 border-b-[8px] border-b-amber-700 select-none cursor-grab active:cursor-grabbing font-sans touch-none"
+      style={{
+        left: `${clampedPos.x}px`,
+        top: `${clampedPos.y}px`,
+        width: `${getMeterWidth()}px`,
+        background: 'linear-gradient(160deg, #ffd23d, #f0ad00 45%, #c98600)',
+        boxShadow: '0 20px 36px rgba(0,0,0,0.55), inset 0 2px 1px rgba(255,255,255,0.55), inset 0 -4px 5px rgba(90,50,0,0.5)',
+      }}
+      className="fixed z-40 p-2 rounded-[24px] select-none cursor-grab active:cursor-grabbing font-sans touch-none"
     >
-      {/* Inner Rugged Yellow-Amber Faceplate */}
-      <div className="bg-gradient-to-b from-amber-500 to-amber-600 rounded-[18px] p-2.5 border border-amber-300/50 shadow-inner">
-        {/* Header bar with Corner Screws */}
-        <div className="flex items-center justify-between pb-1.5 border-b border-amber-700/40 text-amber-950 font-display font-bold text-xs tracking-wider">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-slate-900/70 border border-amber-300/40" />
-            <Move className="w-3.5 h-3.5" />
-            <span>TRUE RMS DMM-99</span>
+      <div
+        className="rounded-[17px] p-2.5 grid grid-cols-[1fr_auto] gap-2.5 text-neutral-200"
+        style={{ background: 'linear-gradient(165deg, #3a3d42, #1f2124)', boxShadow: 'inset 0 2px 5px rgba(0,0,0,0.7)' }}
+      >
+        <div className="min-w-0 flex flex-col gap-2">
+          <div className="flex items-center justify-between text-[10px] font-bold">
+            <span className="tracking-wide">ELECTROLAB DM-99</span>
+            <span className="text-neutral-400 font-semibold">TRUE RMS</span>
           </div>
-          <div className="flex items-center gap-1">
+
+          {/* LCD */}
+          <div className="rounded-md px-2 pt-1 pb-1.5" style={LCD_STYLE}>
+            <div className="flex items-center justify-between h-3.5 text-[9px] font-bold">
+              <span className="uppercase">{state.mode.replace('_', ' ')}</span>
+              <span className="flex items-center gap-1">
+                {isHold && <span>HOLD</span>}
+                {state.mode === 'continuity' && <Volume2 className="w-3 h-3" />}
+              </span>
+            </div>
+            <div className="flex items-end justify-between gap-1.5">
+              <SevenSegment text={reading.text} height={36} digits={5} color={LCD_INK} ghost={LCD_GHOST} />
+              <span className="text-sm font-extrabold leading-none pb-0.5">{reading.unit}</span>
+            </div>
+            <div className="h-3 mt-0.5 text-[8px] font-bold truncate">
+              {probesOpen ? 'DRAG PROBES ONTO PINS' : reading.hint ?? 'AUTO RANGE'}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
             <button
               onClick={() => {
                 soundFX.playClick(1.3);
                 setHeld(isHold ? null : live);
               }}
-              className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border-b-2 transition active:translate-y-0.5 ${
-                isHold ? 'bg-slate-950 text-amber-300 border-slate-800' : 'bg-amber-400/60 text-amber-950 border-amber-700'
+              aria-pressed={isHold}
+              className={`h-8 px-3 rounded-lg text-[10px] font-bold active:translate-y-px ${
+                isHold ? 'bg-amber-400 text-neutral-900' : 'bg-neutral-600 text-white'
               }`}
+              style={{ boxShadow: '0 2px 0 #111, inset 0 1px 0 rgba(255,255,255,0.3)' }}
               title="Hold Reading"
             >
               HOLD
             </button>
             <button
               onClick={onClose}
-              className="p-1 hover:bg-amber-700/30 rounded text-amber-950 hover:text-black transition"
+              className="h-8 w-8 rounded-lg bg-neutral-600 text-white flex items-center justify-center active:translate-y-px"
+              style={{ boxShadow: '0 2px 0 #111, inset 0 1px 0 rgba(255,255,255,0.3)' }}
               title="Close DMM"
+              aria-label="Close multimeter"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        {/* Glowing Backlit OLED/LCD Screen */}
-        <div className="mt-2 bg-[#06131c] border-[3px] border-slate-900 rounded-xl p-2.5 shadow-[inset_0_4px_14px_rgba(0,0,0,0.85),0_1px_0_rgba(255,255,255,0.3)]">
-          <div className="flex justify-between items-center text-[10px] font-mono text-cyan-400/80 font-semibold mb-0.5">
-            <span className="uppercase">{state.mode.replace('_', ' ')}</span>
-            <div className="flex items-center gap-1">
-              {isHold && <span className="bg-amber-400 text-slate-950 px-1 rounded text-[9px] font-bold">HOLD</span>}
-              {state.mode === 'continuity' && <Volume2 className="w-3 h-3 text-emerald-400" />}
-            </div>
-          </div>
-          <div className="flex justify-between items-baseline">
-            <span
-              style={{ textShadow: '0 0 14px rgba(34, 211, 238, 0.7)' }}
-              className="font-mono text-3xl font-bold tracking-widest text-cyan-300"
-            >
-              {reading.text}
-            </span>
-            <span className="font-display text-lg font-bold text-cyan-400">{reading.unit}</span>
-          </div>
-          <div className="flex justify-between text-[9px] font-mono text-slate-400 mt-1">
-            <span>{reading.hint ?? 'AUTO RANGE'}</span>
-            <span>600V CAT III</span>
+        <div className="flex flex-col items-center gap-1">
+          <RotaryKnob
+            label="Function dial"
+            value={Math.max(0, dialIndex)}
+            min={0}
+            max={DIAL.length - 1}
+            step={1}
+            size={64}
+            valueText={state.mode.replace('_', ' ')}
+            onChange={(i) => selectMode(DIAL[i].mode)}
+            marks={DIAL.map((d) => d.mark)}
+            activeMark={dialIndex}
+            markClassName="text-[10px] font-bold text-neutral-100"
+            activeMarkClassName="!text-amber-300"
+          />
+          <div className="flex gap-4 text-neutral-300">
+            <BananaJack color="#141517" label={pinName(state.blackProbe.attachedPinId)} />
+            <BananaJack color="#c81e1e" label={pinName(state.redProbe.attachedPinId)} />
           </div>
         </div>
-
-        {/* Tactile Mode Buttons */}
-        <div className="mt-2.5 bg-slate-950/95 rounded-xl p-2 border border-slate-800 shadow-inner">
-          <div className="text-[10px] text-slate-400 text-center font-display uppercase mb-1.5 font-bold tracking-wider">
-            Function Dial
-          </div>
-          <div className="grid grid-cols-6 gap-1.5 [&>button]:col-span-2 [&>button:nth-child(n+4)]:col-span-3">
-            <button
-              onClick={() => selectMode('voltage_dc')}
-              className={`game-btn py-1.5 px-2 rounded-lg font-mono text-xs font-bold border-b-[4px] flex items-center justify-center gap-1 ${
-                state.mode === 'voltage_dc' ? 'game-btn-amber' : 'game-btn-slate'
-              }`}
-            >
-              V ⎓
-            </button>
-            <button
-              onClick={() => selectMode('voltage_ac')}
-              className={`game-btn py-1.5 px-2 rounded-lg font-mono text-xs font-bold border-b-[4px] flex items-center justify-center gap-1 ${
-                state.mode === 'voltage_ac' ? 'game-btn-amber' : 'game-btn-slate'
-              }`}
-            >
-              V ~
-            </button>
-            <button
-              onClick={() => selectMode('current_ma')}
-              className={`game-btn py-1.5 px-2 rounded-lg font-mono text-xs font-bold border-b-[4px] flex items-center justify-center gap-1 ${
-                state.mode === 'current_ma' ? 'game-btn-amber' : 'game-btn-slate'
-              }`}
-            >
-              mA
-            </button>
-            <button
-              onClick={() => selectMode('resistance')}
-              className={`game-btn py-1.5 px-2 rounded-lg font-mono text-xs font-bold border-b-[4px] flex items-center justify-center gap-1 ${
-                state.mode === 'resistance' ? 'game-btn-amber' : 'game-btn-slate'
-              }`}
-            >
-              Ω (Ohms)
-            </button>
-            <button
-              onClick={() => selectMode('continuity')}
-              className={`game-btn py-1.5 px-2 rounded-lg font-mono text-xs font-bold border-b-[4px] flex items-center justify-center gap-1 ${
-                state.mode === 'continuity' ? 'game-btn-amber' : 'game-btn-slate'
-              }`}
-            >
-              Cont ·)))
-            </button>
-          </div>
-        </div>
-
-        {/* Probe Connection status */}
-        <div className="mt-2 flex items-center justify-between bg-slate-950/85 rounded-xl p-1.5 px-2 text-[11px] font-mono border border-slate-800">
-          <div className="flex items-center gap-1.5">
-            <div className="w-2.5 h-2.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]" />
-            <span className="text-slate-200">Red:</span>
-            <span className="text-red-300 font-bold truncate max-w-[55px]">
-              {state.redProbe.attachedPinId ? state.redProbe.attachedPinId.split(':')[1] : 'Open'}
-            </span>
-          </div>
-        <div className="flex items-center gap-1.5">
-          <div className="w-2.5 h-2.5 rounded-full bg-slate-400" />
-          <span className="text-slate-200">Black:</span>
-          <span className="text-slate-300 font-bold truncate max-w-[55px]">
-            {state.blackProbe.attachedPinId ? state.blackProbe.attachedPinId.split(':')[1] : 'Unpinned'}
-          </span>
-        </div>
-      </div>
-
-      <div className="mt-2 text-center text-[10px] text-amber-950 font-semibold flex items-center justify-center gap-1">
-        <Pin className="w-3 h-3" />
-        <span>Drag the probes onto pins to measure</span>
-      </div>
       </div>
     </div>
   );

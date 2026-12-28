@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { CircuitPhoto } from './CircuitPhoto';
 import { PRESET_CIRCUITS, CircuitPreset, canAccessPreset } from '../data/presets';
 import { CircuitComponent, CircuitWire } from '../types/circuit';
 import { circuitStorageService, SavedCircuitSlot } from '../services/circuitStorageService';
@@ -307,6 +308,7 @@ export const PresetsModal: React.FC<PresetsModalProps> = ({
                     }`}
                   >
                     <div className="flex flex-col gap-1.5">
+                      <CircuitPhoto id={`preset-${preset.id}`} components={preset.components} wires={preset.wires} alt={preset.name} />
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-950/80 text-cyan-400 border border-cyan-800/60">

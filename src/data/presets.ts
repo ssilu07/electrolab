@@ -180,14 +180,14 @@ export const PRESET_CIRCUITS: CircuitPreset[] = [
     formula: 'f = 1.44 / ((R1 + 2·R2) · C1) ≈ 2.65 Hz',
     description: 'Classic NE555 astable oscillator generating continuous square-wave clock pulses (~2.65 Hz, 59.5% duty cycle) with R1=4.7kΩ, R2=10kΩ, C1=22µF.',
     components: [
-      { id: 'bat1', type: 'battery', x: -10, y: 0, rotation: 90, properties: { voltage: 9.0 } },
+      { id: 'bat1', type: 'battery', x: -13, y: 0, rotation: 90, properties: { voltage: 9.0 } },
       { id: 'ic1', type: 'timer_555', x: 0, y: 0, rotation: 0, properties: {} },
       { id: 'r1', type: 'resistor', x: 6, y: -4, rotation: 90, properties: { resistance: 4700 } },
       { id: 'r2', type: 'resistor', x: 6, y: 0, rotation: 90, properties: { resistance: 10000 } },
       { id: 'c1', type: 'capacitor', x: 6, y: 4, rotation: 90, properties: { capacitance: 22e-6 } },
-      { id: 'r_led', type: 'resistor', x: -6, y: 4, rotation: 0, properties: { resistance: 330 } },
-      { id: 'led1', type: 'led', x: -2, y: 4, rotation: 0, properties: { color: 'green' } },
-      { id: 'gnd1', type: 'ground', x: -10, y: 5, rotation: 0, properties: {} },
+      { id: 'r_led', type: 'resistor', x: -9, y: 4, rotation: 0, properties: { resistance: 330 } },
+      { id: 'led1', type: 'led', x: -5, y: 4, rotation: 0, properties: { color: 'green' } },
+      { id: 'gnd1', type: 'ground', x: -13, y: 5, rotation: 0, properties: {} },
     ],
     wires: [
       { id: 'w1', fromPinId: 'bat1:pos', toPinId: 'ic1:vcc', color: '#ef4444', current: 0 },

@@ -104,10 +104,17 @@ const BJT_R_SAT = 1;
 const BJT_G_OFF = 1e-9;
 const BJT_MAX_ITERATIONS = 40;
 
+/** Battery current that counts as a short circuit, in amperes */
+const SHORT_CIRCUIT_AMPS = 5;
+/** Real seconds a shorted battery lasts before it bursts, and needs to cool down again */
+const BATTERY_BURST_SECONDS = 3.5;
+const BATTERY_COOL_SECONDS = 6;
+
 export interface SolverOptions {
   dt?: number; // Timestep in seconds (e.g. 0.001)
   subSteps?: number; // Number of sub-steps per frame
   willItBlow?: boolean; // Enable catastrophic failure
+  elapsed?: number; // Real seconds since the last call; batteries heat up in the user's time, not in simulated time
   oscilloscopeProbePinId?: string | null;
   oscilloscopeGroundPinId?: string | null;
   onStep?: (result: SimulationResult) => void; // Called after every sub-step, e.g. to sample instruments
@@ -122,6 +129,7 @@ export class MnaCircuitSolver {
   private bjtRegions: Map<string, BjtRegion> = new Map();
   private blownComponents: Set<string> = new Set();
   private blownReasons: Map<string, string> = new Map();
+  private batteryHeat: Map<string, number> = new Map();
 
   public reset(): void {
     this.simTime = 0;
@@ -132,6 +140,7 @@ export class MnaCircuitSolver {
     this.bjtRegions.clear();
     this.blownComponents.clear();
     this.blownReasons.clear();
+    this.batteryHeat.clear();
   }
 
   public step(
@@ -169,7 +178,28 @@ export class MnaCircuitSolver {
       options.onStep?.(latestResult);
     }
 
+    this.heatBatteries(components, latestResult, options.elapsed ?? 0, willItBlow);
+    latestResult.batteryHeat = this.batteryHeat;
     return latestResult;
+  }
+
+  /** A shorted battery gets hotter until it bursts; taking the short away in time lets it cool */
+  private heatBatteries(components: CircuitComponent[], result: SimulationResult, elapsed: number, willItBlow: boolean): void {
+    const heat = new Map<string, number>();
+    for (const comp of components) {
+      if (comp.type !== 'battery' || this.blownComponents.has(comp.id)) continue;
+      const shorted = (result.branchCurrents.get(comp.id) ?? 0) > SHORT_CIRCUIT_AMPS;
+      const before = this.batteryHeat.get(comp.id) ?? 0;
+      const now = before + (shorted ? elapsed / BATTERY_BURST_SECONDS : -elapsed / BATTERY_COOL_SECONDS);
+      if (now >= 1 && willItBlow) {
+        this.blownComponents.add(comp.id);
+        this.blownReasons.set(comp.id, 'Battery burst! It was short-circuited too long and overheated.');
+        result.blownComponents.add(comp.id);
+      } else if (now > 0) {
+        heat.set(comp.id, Math.min(willItBlow ? 1 : 0.6, now));
+      }
+    }
+    this.batteryHeat = heat;
   }
 
   private solveSingleStep(
@@ -866,7 +896,7 @@ export class MnaCircuitSolver {
           const batI = Math.abs(solution[solveNodeCount + k] ?? 0);
           branchCurrents.set(comp.id, batI);
           totalCurrent += batI;
-          if (batI > 5.0) {
+          if (batI > SHORT_CIRCUIT_AMPS) {
             hasShortCircuit = true;
           }
         }
@@ -950,6 +980,7 @@ export class MnaCircuitSolver {
   public repairComponent(id: string): void {
     this.blownComponents.delete(id);
     this.blownReasons.delete(id);
+    this.batteryHeat.delete(id);
     // A replaced capacitor starts discharged, otherwise it would explode again at once
     this.capacitorVoltages.delete(id);
     this.capacitorVoltages.delete(`${id}:prev`);

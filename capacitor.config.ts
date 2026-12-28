@@ -14,6 +14,9 @@ const config: CapacitorConfig = {
     webContentsDebuggingEnabled: true,
   },
   plugins: {
+    SystemBars: {
+      style: 'DARK', // Light icons on the dark bars
+    },
     StatusBar: {
       style: 'DARK',
       backgroundColor: '#050811',

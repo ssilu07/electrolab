@@ -10,6 +10,7 @@ import {
 import { billingService, SENSORS_PACK_ID } from '../services/billingService';
 import { soundFX } from '../audio/SoundFX';
 import { adService } from '../services/adService';
+import { CircuitPhoto } from './CircuitPhoto';
 import { NativeAdCard } from './NativeAdCard';
 import { NativeBridge } from '../utils/nativeBridge';
 import { useI18n } from '../services/i18nService';
@@ -253,6 +254,7 @@ export const RealLabModal: React.FC<RealLabModalProps> = ({
 
           {/* Scrollable Body */}
           <div className="overflow-y-auto pr-1 flex-1 space-y-4 scrollbar-thin scrollbar-thumb-cyan-500/30">
+            <CircuitPhoto id={guideExp.id} components={guideExp.components} wires={guideExp.wires} alt={loc.name} />
             {/* Safety Warning */}
             <div
               className={`rounded-2xl p-3.5 border flex items-start gap-2.5 ${
@@ -495,6 +497,13 @@ export const RealLabModal: React.FC<RealLabModalProps> = ({
                   }`}
                 >
                   <div className="space-y-2">
+                    <CircuitPhoto
+                      id={exp.id}
+                      components={exp.components}
+                      wires={exp.wires}
+                      alt={loc.name}
+                      className="-mx-2 -mt-2"
+                    />
                     {/* Top Badges */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 flex-wrap">

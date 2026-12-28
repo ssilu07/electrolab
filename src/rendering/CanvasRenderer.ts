@@ -14,6 +14,12 @@ import {
   OscilloscopeState,
 } from '../types/circuit';
 import { getComponentPins } from '../engine/ComponentRegistry';
+import { ledBrightness } from '../components/3d/parts3d';
+import { drawMatTile, MAT_TILE_PX, MAT_TILE_UNITS } from './matTexture';
+import { partSprites } from './partSprites';
+import { BLUEPRINT_INK, drawRoundedRect, drawSchematicLabel, drawSchematicSymbol, schematicLabelCenter, traceSchematicWire } from './schematicSymbols';
+import { getComponentFootprint, getWireLayout, measure, Point, pointAlong, roundedRoute, WireRoute } from './wireRouter';
+import { assignComponentDesignators } from '../engine/partLabels';
 import { ParticleSystem } from '../engine/Particles';
 import { gameProgressService, getBoardThemeConfig } from '../services/gameProgressService';
 
@@ -69,22 +75,57 @@ export interface RenderContext {
   hoveredPinId: string | null;
   wiringFromPinId: string | null;
   mouseWorldPos: { x: number; y: number };
-  multimeter: MultimeterState;
-  oscilloscope: OscilloscopeState;
-  particleSystem: ParticleSystem;
+  multimeter?: MultimeterState;
+  oscilloscope?: OscilloscopeState;
+  particleSystem?: ParticleSystem;
   draggedProbe?: 'red' | 'black' | 'scope_ch1' | 'scope_ch2' | null;
+  /** Canvas pixels per CSS pixel */
+  pixelRatio?: number;
+  /** Single still picture: have every part ready now instead of one more per frame */
+  still?: boolean;
+  /** Canvas behind this one that carries the mat or grid; without it the surface is painted here */
+  boardCanvas?: HTMLCanvasElement | null;
+}
+
+/** Spare board around the screen, in CSS pixels, so panning moves the finished picture instead of repainting it */
+const BOARD_MARGIN = 140;
+
+const LED_GLOW: Record<string, string> = {
+  red: '255, 60, 50',
+  green: '50, 230, 110',
+  blue: '80, 140, 255',
+  yellow: '255, 215, 60',
+  amber: '255, 150, 40',
+};
+
+interface Cable {
+  gridSize: number;
+  points: Point[];
+  lengths: number[];
+  path: Path2D;
 }
 
 export class CanvasRenderer {
+  private cables = new WeakMap<WireRoute, Cable>();
+  private boardTile: { id: string; pattern: CanvasPattern | null } | null = null;
+  /** Part that gets a new picture this frame; ones with no picture yet go first */
+  private nextPhoto: string | null = null;
+  /** What the board canvas shows now */
+  private board: { canvas: HTMLCanvasElement; key: string; pan: Point } | null = null;
+
   public render(rc: RenderContext): void {
     const { ctx, pan, zoom, viewMode, gridSize } = rc;
-    const width = ctx.canvas.width;
-    const height = ctx.canvas.height;
+    const pixelRatio = rc.pixelRatio ?? 1;
+    const width = ctx.canvas.width / pixelRatio;
+    const height = ctx.canvas.height / pixelRatio;
+    const waiting = rc.components.find((c) => !partSprites.has(c.id));
+    this.nextPhoto = waiting?.id ?? null;
 
     // Screen shake from explosive reactions or short-circuits
-    const shake = rc.particleSystem.getScreenShake();
+    const shake = rc.particleSystem?.getScreenShake() ?? { x: 0, y: 0, angle: 0 };
 
     ctx.save();
+    ctx.scale(pixelRatio, pixelRatio);
     ctx.clearRect(0, 0, width, height);
 
     ctx.translate(pan.x + shake.x, pan.y + shake.y);
@@ -94,7 +135,11 @@ export class CanvasRenderer {
     ctx.scale(zoom, zoom);
 
     // 1. Draw Grid / Background
-    this.drawBackground(ctx, width, height, pan, zoom, gridSize, viewMode);
+    if (rc.boardCanvas) {
+      this.updateBoard(rc, rc.boardCanvas, width, height, shake);
+    } else {
+      this.drawBackground(ctx, width, height, pan, zoom, gridSize, viewMode);
+    }
 
     // Pin position cache
     const pinMap = new Map<string, CircuitPin>();
@@ -106,7 +151,7 @@ export class CanvasRenderer {
     }
 
     // 2. Draw Wires
-    this.drawWires(rc, pinMap);
+    this.drawWires(rc);
 
     // 3. Draw In-Progress Wiring Line
     if (rc.wiringFromPinId) {
@@ -117,17 +162,85 @@ export class CanvasRenderer {
     for (const comp of rc.components) {
       this.drawComponent(rc, comp);
     }
+    if (viewMode === 'workbench') this.drawTerminalCables(rc);
+    if (viewMode === 'schematic') {
+      const names = assignComponentDesignators(rc.components);
+      for (const comp of rc.components) {
+        drawSchematicLabel(ctx, comp, names.get(comp.id) ?? '', gridSize, '#a5d8f5', '#04101d');
+      }
+    }
+
+    if (viewMode === 'workbench') {
+      // The room is as dark as what the light sensor on the board sees; only lamps stay bright
+      const ldr = rc.components.find((c) => c.type === 'ldr');
+      const dark = ldr ? Math.max(0, 1 - (ldr.properties.sliderValue ?? 0.5) * 2) : 0;
+      if (dark > 0) {
+        ctx.fillStyle = `rgba(3, 7, 20, ${dark * (getBoardThemeConfig(gameProgressService.getState().equippedBoardStyle).realistic ? 0.62 : 0.3)})`;
+        ctx.fillRect(-pan.x / zoom - 50, -pan.y / zoom - 50, width / zoom + 100, height / zoom + 100);
+      }
+      for (const comp of rc.components) this.drawLedGlow(ctx, comp, rc.simulation, gridSize);
+    }
 
     // 5. Draw Pins & Hover Indicators
     this.drawPins(rc, pinMap);
 
     // 6. Draw Electron particles & explosions
-    rc.particleSystem.render(ctx);
+    rc.particleSystem?.render(ctx);
 
     // 7. Draw Lab Instrument Probes with Silicone Flying Cables
     this.drawInstrumentProbes(rc, pinMap);
 
     ctx.restore();
+  }
+
+  /**
+   * Keeps the surface under the circuit on its own canvas. Filling a whole phone screen with
+   * the mat every frame halves the frame rate, and the mat only changes with the view.
+   */
+  private updateBoard(
+    rc: RenderContext,
+    canvas: HTMLCanvasElement,
+    width: number,
+    height: number,
+    shake: { x: number; y: number; angle: number }
+  ): void {
+    const { pan, zoom, gridSize, viewMode } = rc;
+    const pixelRatio = rc.pixelRatio ?? 1;
+    const style = gameProgressService.getState().equippedBoardStyle;
+    const key = [width, height, pixelRatio, zoom, gridSize, viewMode, style].join('|');
+    const drawn = this.board;
+    if (
+      drawn?.canvas !== canvas ||
+      drawn.key !== key ||
+      Math.abs(pan.x - drawn.pan.x) > BOARD_MARGIN - 20 ||
+      Math.abs(pan.y - drawn.pan.y) > BOARD_MARGIN - 20
+    ) {
+      const w = width + BOARD_MARGIN * 2;
+      const h = height + BOARD_MARGIN * 2;
+      const pixelWidth = Math.round(w * pixelRatio);
+      const pixelHeight = Math.round(h * pixelRatio);
+      if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+        canvas.width = pixelWidth;
+        canvas.height = pixelHeight;
+        canvas.style.width = `${w}px`;
+        canvas.style.height = `${h}px`;
+        canvas.style.left = canvas.style.top = `${-BOARD_MARGIN}px`;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const boardPan = { x: pan.x + BOARD_MARGIN, y: pan.y + BOARD_MARGIN };
+      ctx.save();
+      ctx.scale(pixelRatio, pixelRatio);
+      ctx.translate(boardPan.x, boardPan.y);
+      ctx.scale(zoom, zoom);
+      this.drawBackground(ctx, w, h, boardPan, zoom, gridSize, viewMode, false);
+      ctx.restore();
+      canvas.parentElement?.classList.toggle('bench-lamp', viewMode === 'workbench' && !!getBoardThemeConfig(style).realistic);
+      this.board = { canvas, key, pan: { ...pan } };
+    }
+    const from = this.board!.pan;
+    const move = `translate3d(${pan.x - from.x + shake.x}px, ${pan.y - from.y + shake.y}px, 0) rotate(${shake.angle}rad)`;
+    if (canvas.style.transform !== move) canvas.style.transform = move;
   }
 
   private drawBackground(
@@ -137,7 +250,8 @@ export class CanvasRenderer {
     pan: { x: number; y: number },
     zoom: number,
     gridSize: number,
-    mode: ViewMode
+    mode: ViewMode,
+    lamp = true
   ): void {
     const startX = Math.floor((-pan.x / zoom) / gridSize) * gridSize - gridSize * 2;
     const endX = Math.ceil(((width - pan.x) / zoom) / gridSize) * gridSize + gridSize * 2;
@@ -178,6 +292,24 @@ export class CanvasRenderer {
       const boardTheme = getBoardThemeConfig(boardStyle);
       const isLightBoard = boardStyle === 'board_diamond_white';
 
+      if (boardTheme.realistic) {
+        ctx.fillStyle = this.getBoardPattern(ctx, boardStyle, (gridSize * MAT_TILE_UNITS) / MAT_TILE_PX, MAT_TILE_PX, drawMatTile) ?? boardTheme.canvasBg;
+        ctx.fillRect(startX, startY, endX - startX, endY - startY);
+
+        // Lamp light: brighter in the middle of the view, falling off to the corners.
+        // On screen it is the .bench-lamp layer (index.css), which must look the same.
+        if (!lamp) return;
+        const midX = (width / 2 - pan.x) / zoom;
+        const midY = (height * 0.42 - pan.y) / zoom;
+        const light = ctx.createRadialGradient(midX, midY, 0, midX, midY, (Math.max(width, height) * 0.72) / zoom);
+        light.addColorStop(0, 'rgba(255, 240, 205, 0.16)');
+        light.addColorStop(0.45, 'rgba(20, 30, 24, 0.04)');
+        light.addColorStop(1, 'rgba(0, 8, 6, 0.5)');
+        ctx.fillStyle = light;
+        ctx.fillRect(startX, startY, endX - startX, endY - startY);
+        return;
+      }
+
       ctx.fillStyle = boardTheme.canvasBg;
       ctx.fillRect(startX, startY, endX - startX, endY - startY);
 
@@ -209,21 +341,25 @@ export class CanvasRenderer {
         ctx.stroke();
       }
 
-      // Crisp perfboard recessed socket holes with subtle metallic bevel
-      for (let x = startX; x <= endX; x += gridSize) {
-        for (let y = startY; y <= endY; y += gridSize) {
-          // Outer bevel ring
-          ctx.fillStyle = boardTheme.padRing;
-          ctx.beginPath();
-          ctx.arc(x, y, 3.0, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Deep socket cavity
-          ctx.fillStyle = boardTheme.socketHole;
-          ctx.beginPath();
-          ctx.arc(x, y, 2.2, 0, Math.PI * 2);
-          ctx.fill();
+      // Perfboard holes, painted from a tile: one fill instead of hundreds of circles
+      const holePx = gridSize * 4;
+      const holes = this.getBoardPattern(ctx, boardStyle, 0.25, holePx, (tile) => {
+        for (const x of [0, holePx]) {
+          for (const y of [0, holePx]) {
+            tile.fillStyle = boardTheme.padRing;
+            tile.beginPath();
+            tile.arc(x, y, 12, 0, Math.PI * 2);
+            tile.fill();
+            tile.fillStyle = boardTheme.socketHole;
+            tile.beginPath();
+            tile.arc(x, y, 8.8, 0, Math.PI * 2);
+            tile.fill();
+          }
         }
+      });
+      if (holes) {
+        ctx.fillStyle = holes;
+        ctx.fillRect(startX, startY, endX - startX, endY - startY);
       }
 
       // Subtle PCB power rail guide lines
@@ -242,213 +378,267 @@ export class CanvasRenderer {
     }
   }
 
-  private drawWires(rc: RenderContext, pinMap: Map<string, CircuitPin>): void {
-    const { ctx, wires, gridSize, viewMode, simulation } = rc;
+  /** Repeating board surface anchored to the grid; the last one is kept until the theme changes */
+  private getBoardPattern(
+    ctx: CanvasRenderingContext2D,
+    id: string,
+    scale: number,
+    size: number,
+    draw: (tile: CanvasRenderingContext2D) => void
+  ): CanvasPattern | null {
+    if (this.boardTile?.id !== id) {
+      const tile = document.createElement('canvas');
+      tile.width = size;
+      tile.height = size;
+      const tileCtx = tile.getContext('2d');
+      if (tileCtx) draw(tileCtx);
+      this.boardTile = { id, pattern: ctx.createPattern(tile, 'repeat') };
+    }
+    this.boardTile.pattern?.setTransform(new DOMMatrix().scale(scale));
+    return this.boardTile.pattern;
+  }
 
+  private drawSchematicWires(rc: RenderContext): void {
+    const { ctx, components, wires, gridSize, simulation } = rc;
+    const { routes, junctions } = getWireLayout(components, wires, 'schematic');
+    ctx.save();
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     for (const wire of wires) {
-      const fromPin = pinMap.get(wire.fromPinId);
-      const toPin = pinMap.get(wire.toPinId);
-      if (!fromPin || !toPin) continue;
-
-      const p1x = fromPin.x * gridSize;
-      const p1y = fromPin.y * gridSize;
-      const p2x = toPin.x * gridSize;
-      const p2y = toPin.y * gridSize;
-
+      const route = routes.get(wire.id);
+      if (!route) continue;
       const isHot = wire.isOverheating || simulation.hasShortCircuit;
-      const absCurrent = Math.abs(wire.current);
+      ctx.strokeStyle = isHot ? '#ef4444' : '#22b8d6';
+      ctx.shadowColor = '#ef4444';
+      ctx.shadowBlur = isHot ? 10 : 0;
+      traceSchematicWire(ctx, route, gridSize);
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
 
+    ctx.fillStyle = '#22b8d6';
+    for (const p of junctions) {
+      ctx.beginPath();
+      ctx.arc(p.x * gridSize, p.y * gridSize, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.font = '600 8px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    // Currents give way to the names of the parts, and to each other
+    const placed = components.map((c) => schematicLabelCenter(c, gridSize));
+    for (const wire of wires) {
+      const label = routes.get(wire.id)?.label;
+      const amps = Math.abs(wire.current);
+      if (!label || amps < 0.0005) continue;
+      const text = amps >= 1 ? `${amps.toFixed(2)}A` : `${(amps * 1000).toFixed(1)}mA`;
+      const x = label.x * gridSize;
+      const y = label.y * gridSize;
+      if (placed.some((p) => Math.abs(p.x - x) < 48 && Math.abs(p.y - y) < 14)) continue;
+      placed.push({ x, y });
+      const w = ctx.measureText(text).width + 6;
+      ctx.fillStyle = '#04101d';
+      drawRoundedRect(ctx, x - w / 2, y - 6, w, 12, 3);
+      ctx.fill();
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText(text, x, y + 0.5);
+    }
+    ctx.restore();
+  }
+
+  /** The route as one smooth cable in board pixels */
+  private getCable(route: WireRoute, gridSize: number): Cable {
+    let cable = this.cables.get(route);
+    if (!cable || cable.gridSize !== gridSize) {
+      const points = roundedRoute(route.points, 0.7).map((p) => ({ x: p.x * gridSize, y: p.y * gridSize }));
+      const path = new Path2D();
+      points.forEach((p, i) => (i === 0 ? path.moveTo(p.x, p.y) : path.lineTo(p.x, p.y)));
+      cable = { gridSize, points, lengths: measure(points), path };
+      this.cables.set(route, cable);
+    }
+    return cable;
+  }
+
+  /** A relay module's screw terminals are on top of it, so its cables end above the part */
+  private drawTerminalCables(rc: RenderContext): void {
+    const { ctx, gridSize: g } = rc;
+    for (const comp of rc.components) {
+      if (comp.type !== 'relay') continue;
+      const own = rc.wires.filter((w) => [w.fromPinId, w.toPinId].some((pin) => pin.startsWith(`${comp.id}:`)));
+      if (own.length === 0) continue;
+      const [x0, y0, x1, y1] = getComponentFootprint(comp);
       ctx.save();
-
-      if (viewMode === 'schematic') {
-        ctx.lineWidth = 2.5;
-        ctx.strokeStyle = isHot ? '#ef4444' : '#06b6d4';
-        if (isHot) {
-          ctx.shadowColor = '#ef4444';
-          ctx.shadowBlur = 10;
-        }
-
-        ctx.beginPath();
-        ctx.moveTo(p1x, p1y);
-        ctx.lineTo(p2x, p2y);
-        ctx.stroke();
-
-        ctx.fillStyle = '#06b6d4';
-        ctx.beginPath();
-        ctx.arc(p1x, p1y, 3, 0, Math.PI * 2);
-        ctx.arc(p2x, p2y, 3, 0, Math.PI * 2);
-        ctx.fill();
-
-        if (absCurrent > 0.001) {
-          const mx = (p1x + p2x) / 2;
-          const my = (p1y + p2y) / 2 - 8;
-          ctx.font = '10px "JetBrains Mono", monospace';
-          ctx.fillStyle = '#38bdf8';
-          ctx.textAlign = 'center';
-          const iText = absCurrent >= 1 ? `${absCurrent.toFixed(2)}A` : `${(absCurrent * 1000).toFixed(1)}mA`;
-          ctx.fillText(iText, mx, my);
-        }
-      } else {
-        const dist = Math.hypot(p2x - p1x, p2y - p1y);
-        const droop = Math.min(28, dist * 0.14);
-        const midX = (p1x + p2x) / 2;
-        const midY = (p1y + p2y) / 2 + droop;
-        const isLiveCurrent = absCurrent > 0.0005;
-        const currentIntensity = Math.min(1, Math.max(0.25, Math.log10(absCurrent * 1000 + 1) / 2.2));
-
-        // Neon glow color: themed by Sparks Store or wire color
-        const wireStyle = gameProgressService.getState().equippedWireStyle;
-        const baseWireColor = wire.color || '#38bdf8';
-        const rgbHue = ((simulation.simTime || 0) * 140) % 360;
-        const neonColor = isHot
-          ? '#ef4444'
-          : wireStyle === 'wire_neon_cyan'
-          ? '#22d3ee'
-          : wireStyle === 'wire_cyber_magenta'
-          ? '#e879f9'
-          : wireStyle === 'wire_gold_trace'
-          ? '#fbbf24'
-          : wireStyle === 'wire_plasma_pulse'
-          ? '#a855f7'
-          : wireStyle === 'wire_braided_copper'
-          ? '#fb923c'
-          : wireStyle === 'wire_rgb_flow'
-          ? `hsl(${rgbHue.toFixed(0)}, 95%, 62%)`
-          : baseWireColor; // plain insulation keeps its own color, live or not
-
-        // Build animated gradient strokes for premium Sparks Store wire skins
-        let wireStrokeStyle: string | CanvasGradient = isHot ? '#ef4444' : isLiveCurrent ? neonColor : baseWireColor;
-        if (!isHot && (wireStyle === 'wire_plasma_pulse' || wireStyle === 'wire_braided_copper' || wireStyle === 'wire_rgb_flow')) {
-          const grad = ctx.createLinearGradient(p1x, p1y, p2x, p2y);
-          const animShift = ((simulation.simTime || 0) * 0.9) % 1;
-          if (wireStyle === 'wire_plasma_pulse') {
-            const cA = '#06b6d4';
-            const cB = '#a855f7';
-            const cC = '#f472b6';
-            grad.addColorStop(0, animShift < 0.5 ? cA : cB);
-            grad.addColorStop(0.5, animShift < 0.5 ? cB : cC);
-            grad.addColorStop(1, animShift < 0.5 ? cC : cA);
-          } else if (wireStyle === 'wire_braided_copper') {
-            grad.addColorStop(0, '#9a3412');
-            grad.addColorStop(0.35, '#fb923c');
-            grad.addColorStop(0.65, '#fda4af');
-            grad.addColorStop(1, '#b45309');
-          } else {
-            // Rainbow RGB Flow
-            grad.addColorStop(0, `hsl(${(rgbHue + 0) % 360}, 95%, 60%)`);
-            grad.addColorStop(0.33, `hsl(${(rgbHue + 120) % 360}, 95%, 60%)`);
-            grad.addColorStop(0.66, `hsl(${(rgbHue + 240) % 360}, 95%, 60%)`);
-            grad.addColorStop(1, `hsl(${(rgbHue + 360) % 360}, 95%, 60%)`);
-          }
-          wireStrokeStyle = grad;
-        }
-
-        const strokeCable = (style: string | CanvasGradient, width: number, dx = 0, dy = 0) => {
-          ctx.beginPath();
-          ctx.moveTo(p1x + dx, p1y + dy);
-          ctx.quadraticCurveTo(midX + dx, midY + dy, p2x + dx, p2y + dy);
-          ctx.strokeStyle = style;
-          ctx.lineWidth = width;
-          ctx.lineCap = 'round';
-          ctx.stroke();
-        };
-
-        // 1. Soft two-layer drop shadow on the board
-        strokeCable('rgba(0, 0, 0, 0.16)', 9.5, 1.5, 5);
-        strokeCable('rgba(0, 0, 0, 0.32)', 6, 1, 3.5);
-
-        // 2. Glow: strong when overheating, only a faint halo for normal current
-        if (isLiveCurrent || isHot) {
-          ctx.save();
-          ctx.globalAlpha = isHot ? 0.55 : 0.1 + currentIntensity * 0.12;
-          ctx.shadowColor = neonColor;
-          ctx.shadowBlur = isHot ? 24 : 10;
-          strokeCable(wireStrokeStyle, isHot ? 14 : 10);
-          ctx.restore();
-        }
-
-        // 3. Round insulated cable: shaded rim, then the lit body
-        strokeCable(wireStrokeStyle, 6.4);
-        strokeCable('rgba(0, 0, 0, 0.45)', 6.4);
-        strokeCable(wireStrokeStyle, 4.4, -0.3, -0.5);
-
-        // 3b. Woven braided highlight dashes for Copper Studio Lead
-        if (!isHot && wireStyle === 'wire_braided_copper') {
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(p1x, p1y);
-          ctx.quadraticCurveTo(midX, midY, p2x, p2y);
-          ctx.setLineDash([4, 5]);
-          ctx.strokeStyle = 'rgba(255, 237, 213, 0.65)';
-          ctx.lineWidth = 2.1;
-          ctx.lineCap = 'round';
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // 4. Soft specular highlight along the upper side of the insulation
-        strokeCable(isHot ? 'rgba(254, 240, 138, 0.9)' : 'rgba(255, 255, 255, 0.42)', 1.1, -0.6, -1.3);
-
-        // 5. Animated Glowing Energy Pulses along active wires
-        if (isLiveCurrent && !isHot) {
-          const speed = Math.min(2.2, 0.55 + currentIntensity * 1.1);
-          const dir = wire.current >= 0 ? 1 : -1;
-          const phase = ((simulation.simTime * speed * dir) % 1 + 1) % 1;
-          const pulseCount = Math.max(1, Math.min(3, Math.floor(dist / 70)));
-          for (let i = 0; i < pulseCount; i++) {
-            const t = (phase + i / pulseCount) % 1;
-            const inv = 1 - t;
-            const px = inv * inv * p1x + 2 * inv * t * midX + t * t * p2x;
-            const py = inv * inv * p1y + 2 * inv * t * midY + t * t * p2y;
-
-            ctx.save();
-            ctx.fillStyle = '#ffffff';
-            ctx.shadowColor = neonColor;
-            ctx.shadowBlur = 6;
-            ctx.beginPath();
-            ctx.arc(px, py, 1.9, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
-        }
-
-        // 6. Molded black jumper plug with a gold pin at each end, aligned to the cable
-        const plugLen = Math.min(14, dist * 0.28);
-        const drawPlug = (x: number, y: number) => {
-          ctx.save();
-          ctx.translate(x, y);
-          ctx.rotate(Math.atan2(midY - y, midX - x));
-
-          // Housing, strain relief and its ribs
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-          ctx.fillRect(-3.5, -3, plugLen + 4, 9);
-          ctx.fillStyle = '#353b46';
-          ctx.fillRect(-4.5, -4.5, plugLen * 0.7 + 4.5, 9);
-          ctx.fillRect(plugLen * 0.7, -3.6, plugLen * 0.3, 7.2);
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-          ctx.fillRect(-4.5, -4.5, plugLen * 0.7 + 4.5, 1.1);
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
-          ctx.fillRect(plugLen * 0.7, -4, 1, 8);
-          ctx.fillRect(plugLen * 0.85, -3.6, 0.9, 7.2);
-
-          // Gold contact
-          ctx.fillStyle = '#8a6a1f';
-          ctx.beginPath();
-          ctx.arc(0, 0, 2.6, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#f0c45c';
-          ctx.beginPath();
-          ctx.arc(-0.3, -0.3, 1.8, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        };
-
-        drawPlug(p1x, p1y);
-        drawPlug(p2x, p2y);
-      }
-
+      ctx.beginPath();
+      ctx.rect(x0 * g, y0 * g, (x1 - x0) * g, (y1 - y0) * g);
+      ctx.clip();
+      this.drawWires(rc, own);
       ctx.restore();
     }
+  }
+
+  private drawWires(rc: RenderContext, wires = rc.wires): void {
+    if (rc.viewMode === 'schematic') {
+      this.drawSchematicWires(rc);
+      return;
+    }
+    const { ctx, components, gridSize, simulation } = rc;
+    const { routes } = getWireLayout(components, rc.wires, 'cables');
+
+    for (const wire of wires) {
+      const route = routes.get(wire.id);
+      if (!route) continue;
+      const cable = this.getCable(route, gridSize);
+      const length = cable.lengths[cable.lengths.length - 1];
+      const isHot = wire.isOverheating || simulation.hasShortCircuit;
+      const absCurrent = Math.abs(wire.current);
+      const isLiveCurrent = absCurrent > 0.0005;
+      const currentIntensity = Math.min(1, Math.max(0.25, Math.log10(absCurrent * 1000 + 1) / 2.2));
+
+      // Neon glow color: themed by Sparks Store or wire color
+      const wireStyle = gameProgressService.getState().equippedWireStyle;
+      const baseWireColor = wire.color || '#38bdf8';
+      const rgbHue = ((simulation.simTime || 0) * 140) % 360;
+      const neonColor = isHot
+        ? '#ef4444'
+        : wireStyle === 'wire_neon_cyan'
+        ? '#22d3ee'
+        : wireStyle === 'wire_cyber_magenta'
+        ? '#e879f9'
+        : wireStyle === 'wire_gold_trace'
+        ? '#fbbf24'
+        : wireStyle === 'wire_plasma_pulse'
+        ? '#a855f7'
+        : wireStyle === 'wire_braided_copper'
+        ? '#fb923c'
+        : wireStyle === 'wire_rgb_flow'
+        ? `hsl(${rgbHue.toFixed(0)}, 95%, 62%)`
+        : baseWireColor; // plain insulation keeps its own color, live or not
+
+      // Build animated gradient strokes for premium Sparks Store wire skins
+      let wireStrokeStyle: string | CanvasGradient = isHot ? '#ef4444' : isLiveCurrent ? neonColor : baseWireColor;
+      if (!isHot && (wireStyle === 'wire_plasma_pulse' || wireStyle === 'wire_braided_copper' || wireStyle === 'wire_rgb_flow')) {
+        const grad = ctx.createLinearGradient(cable.points[0].x, cable.points[0].y, cable.points[cable.points.length - 1].x, cable.points[cable.points.length - 1].y);
+        const animShift = ((simulation.simTime || 0) * 0.9) % 1;
+        if (wireStyle === 'wire_plasma_pulse') {
+          const cA = '#06b6d4';
+          const cB = '#a855f7';
+          const cC = '#f472b6';
+          grad.addColorStop(0, animShift < 0.5 ? cA : cB);
+          grad.addColorStop(0.5, animShift < 0.5 ? cB : cC);
+          grad.addColorStop(1, animShift < 0.5 ? cC : cA);
+        } else if (wireStyle === 'wire_braided_copper') {
+          grad.addColorStop(0, '#9a3412');
+          grad.addColorStop(0.35, '#fb923c');
+          grad.addColorStop(0.65, '#fda4af');
+          grad.addColorStop(1, '#b45309');
+        } else {
+          // Rainbow RGB Flow
+          grad.addColorStop(0, `hsl(${(rgbHue + 0) % 360}, 95%, 60%)`);
+          grad.addColorStop(0.33, `hsl(${(rgbHue + 120) % 360}, 95%, 60%)`);
+          grad.addColorStop(0.66, `hsl(${(rgbHue + 240) % 360}, 95%, 60%)`);
+          grad.addColorStop(1, `hsl(${(rgbHue + 360) % 360}, 95%, 60%)`);
+        }
+        wireStrokeStyle = grad;
+      }
+
+      const strokeCable = (style: string | CanvasGradient, width: number, dx = 0, dy = 0) => {
+        ctx.translate(dx, dy);
+        ctx.strokeStyle = style;
+        ctx.lineWidth = width;
+        ctx.stroke(cable.path);
+        ctx.translate(-dx, -dy);
+      };
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // 1. Soft two-layer shadow on the mat, and on any cable this one passes over
+      strokeCable('rgba(0, 0, 0, 0.14)', 8, 1.4, 3.6);
+      strokeCable('rgba(0, 0, 0, 0.32)', 5.6, 0.8, 2.2);
+
+      // 2. Glow: strong when overheating, only a faint halo for normal current
+      if (isLiveCurrent || isHot) {
+        ctx.save();
+        ctx.globalAlpha = isHot ? 0.5 : 0.08 + currentIntensity * 0.08;
+        strokeCable(wireStrokeStyle, isHot ? 13 : 9);
+        ctx.restore();
+      }
+
+      // 3. Round insulated cable: shaded rim, then the lit body and its highlight
+      strokeCable(wireStrokeStyle, 5.4);
+      strokeCable('rgba(0, 0, 0, 0.45)', 5.4);
+      strokeCable(wireStrokeStyle, 3.7, -0.25, -0.45);
+      if (!isHot && wireStyle === 'wire_braided_copper') {
+        ctx.save();
+        ctx.setLineDash([4, 5]);
+        strokeCable('rgba(255, 237, 213, 0.65)', 1.9);
+        ctx.restore();
+      }
+      strokeCable(isHot ? 'rgba(254, 240, 138, 0.9)' : 'rgba(255, 255, 255, 0.4)', 0.9, -0.5, -1.1);
+
+      // 4. Evenly spaced pulses show which way the current flows
+      if (isLiveCurrent && !isHot) {
+        const spacing = 58;
+        const pulseCount = Math.max(1, Math.round(length / spacing));
+        const speed = 0.5 + currentIntensity * 1.3;
+        const phase = (((simulation.simTime * speed * (wire.current >= 0 ? 1 : -1)) % 1) + 1) % 1;
+        for (let i = 0; i < pulseCount; i++) {
+          const p = pointAlong(cable.points, cable.lengths, ((i + phase) / pulseCount) * length);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 3.3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Plugs go on last, so no cable runs over them
+    for (const wire of wires) {
+      const route = routes.get(wire.id);
+      if (!route || route.points.length < 2) continue;
+      const { points } = route;
+      this.drawPlug(ctx, points[0], points[1], gridSize);
+      this.drawPlug(ctx, points[points.length - 1], points[points.length - 2], gridSize);
+    }
+  }
+
+  /** Molded black jumper plug with a gold pin, pointing along its cable */
+  private drawPlug(ctx: CanvasRenderingContext2D, at: Point, towards: Point, gridSize: number): void {
+    const plugLen = Math.min(13, Math.hypot(towards.x - at.x, towards.y - at.y) * gridSize * 0.6);
+    ctx.save();
+    ctx.translate(at.x * gridSize, at.y * gridSize);
+    ctx.rotate(Math.atan2(towards.y - at.y, towards.x - at.x));
+
+    // Housing, strain relief and its ribs
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.fillRect(-3.5, -3, plugLen + 4, 9);
+    ctx.fillStyle = '#353b46';
+    ctx.fillRect(-4.5, -4.5, plugLen * 0.7 + 4.5, 9);
+    ctx.fillRect(plugLen * 0.7, -3.6, plugLen * 0.3, 7.2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.fillRect(-4.5, -4.5, plugLen * 0.7 + 4.5, 1.1);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.fillRect(plugLen * 0.7, -4, 1, 8);
+    ctx.fillRect(plugLen * 0.85, -3.6, 0.9, 7.2);
+
+    // Gold contact
+    ctx.fillStyle = '#8a6a1f';
+    ctx.beginPath();
+    ctx.arc(0, 0, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f0c45c';
+    ctx.beginPath();
+    ctx.arc(-0.3, -0.3, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   private drawWiringPreview(rc: RenderContext, pinMap: Map<string, CircuitPin>): void {
@@ -485,6 +675,31 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
+  /** A shorted battery bulges, and trembles just before it bursts */
+  private swell(ctx: CanvasRenderingContext2D, body: { x: number; y: number; width: number; height: number }, gridSize: number, heat: number): void {
+    const x = (body.x + body.width / 2) * gridSize;
+    const y = (body.y + body.height / 2) * gridSize;
+    const shake = Math.max(0, heat - 0.55) * 5;
+    ctx.translate(x + (Math.random() - 0.5) * shake, y + (Math.random() - 0.5) * shake);
+    ctx.scale(1 + heat * 0.24, 1 + heat * 0.1);
+    ctx.translate(-x, -y);
+  }
+
+  private drawHeat(ctx: CanvasRenderingContext2D, body: { x: number; y: number; width: number; height: number }, gridSize: number, heat: number): void {
+    const x = (body.x + body.width / 2) * gridSize;
+    const y = (body.y + body.height / 2) * gridSize;
+    const r = Math.max(body.width, body.height) * gridSize * 0.75;
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, r);
+    glow.addColorStop(0, `rgba(255, 90, 20, ${heat * 0.75})`);
+    glow.addColorStop(0.5, `rgba(230, 40, 10, ${heat * 0.35})`);
+    glow.addColorStop(1, 'rgba(200, 20, 0, 0)');
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    ctx.restore();
+  }
+
   private drawComponent(rc: RenderContext, comp: CircuitComponent): void {
     const { ctx, gridSize, viewMode, selectedComponentId, simulation } = rc;
     const cx = comp.x * gridSize;
@@ -494,46 +709,94 @@ export class CanvasRenderer {
 
     ctx.save();
     ctx.translate(cx, cy);
+
+    // Workbench parts are pictures of the 3D models; drawn parts stand in where WebGL is missing
+    if (viewMode === 'workbench' && !partSprites.failed) {
+      const { sprite, built } = partSprites.get(comp, simulation, rc.still === true || this.nextPhoto === null || this.nextPhoto === comp.id);
+      if (built) this.nextPhoto = '';
+      if (sprite) {
+        const { body } = sprite;
+        if (isSelected) {
+          ctx.save();
+          ctx.strokeStyle = '#67e8f9';
+          ctx.lineWidth = 2;
+          ctx.shadowColor = '#06b6d4';
+          ctx.shadowBlur = 8;
+          ctx.beginPath();
+          ctx.roundRect((body.x - 0.35) * gridSize, (body.y - 0.35) * gridSize, (body.width + 0.7) * gridSize, (body.height + 0.7) * gridSize, 8);
+          ctx.stroke();
+          ctx.restore();
+        }
+        const heat = isBlown ? 0 : simulation.batteryHeat?.get(comp.id) ?? 0;
+        if (heat > 0) this.swell(ctx, sprite.body, gridSize, heat);
+        ctx.drawImage(sprite.canvas, sprite.x * gridSize, sprite.y * gridSize, sprite.width * gridSize, sprite.height * gridSize);
+        if (heat > 0) this.drawHeat(ctx, sprite.body, gridSize, heat);
+        if (isBlown) this.drawBlownBadge(ctx, 0, body.y * gridSize - 4);
+      }
+      ctx.restore();
+      return;
+    }
+
     ctx.rotate((comp.rotation * Math.PI) / 180);
 
     if (isSelected) {
+      ctx.save();
       ctx.strokeStyle = '#06b6d4';
       ctx.lineWidth = 2;
       ctx.shadowColor = '#06b6d4';
       ctx.shadowBlur = 10;
       ctx.strokeRect(-gridSize * 2.2, -gridSize * 1.5, gridSize * 4.4, gridSize * 3.0);
-    }
-
-    // 3D Ambient Occlusion Shadow in Workbench mode
-    if (viewMode === 'workbench') {
-      ctx.save();
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-      ctx.beginPath();
-      ctx.roundRect(-gridSize * 1.5, -gridSize * 0.8 + 4, gridSize * 3.0, gridSize * 1.6, 6);
-      ctx.fill();
       ctx.restore();
     }
 
     if (viewMode === 'schematic') {
-      this.drawSchematicSymbol(ctx, comp, gridSize, isBlown, simulation);
+      drawSchematicSymbol(ctx, comp, gridSize, isBlown, BLUEPRINT_INK);
     } else {
       this.drawWorkbenchBody(ctx, comp, gridSize, isBlown, simulation);
     }
 
-    if (isBlown) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
-      ctx.beginPath();
-      ctx.arc(0, -gridSize * 1.3, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 11px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('!', 0, -gridSize * 1.3);
-      ctx.restore();
-    }
+    if (isBlown) this.drawBlownBadge(ctx, 0, -gridSize * 1.3);
+    ctx.restore();
+  }
 
+  private drawBlownBadge(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+    ctx.save();
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
+    ctx.beginPath();
+    ctx.arc(x, y, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('!', x, y);
+    ctx.restore();
+  }
+
+  /** Light an LED throws on the mat around it */
+  private drawLedGlow(ctx: CanvasRenderingContext2D, comp: CircuitComponent, sim: SimulationResult, g: number): void {
+    let level = 0;
+    let rgb = '';
+    if (comp.type === 'led') {
+      level = ledBrightness(sim.branchCurrents.get(comp.id) ?? 0);
+      rgb = LED_GLOW[comp.properties.color ?? 'red'] ?? LED_GLOW.red;
+    } else if (comp.type === 'rgb_led') {
+      const mix = ['r', 'g', 'b'].map((c) => ledBrightness(Math.max(0, sim.branchCurrents.get(`${comp.id}:${c}`) ?? 0)));
+      level = Math.max(...mix);
+      rgb = mix.map((v) => Math.round(v * 255)).join(', ');
+    }
+    if (level < 0.02 || comp.properties.isBlown || sim.blownComponents.has(comp.id)) return;
+    const x0 = comp.x * g;
+    const y0 = comp.y * g - g * 0.5;
+    const radius = g * (1.6 + level * 1.9);
+    const glow = ctx.createRadialGradient(x0, y0, 0, x0, y0, radius);
+    glow.addColorStop(0, `rgba(${rgb}, ${0.25 + level * 0.5})`);
+    glow.addColorStop(0.35, `rgba(${rgb}, ${0.1 + level * 0.25})`);
+    glow.addColorStop(1, `rgba(${rgb}, 0)`);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = glow;
+    ctx.fillRect(x0 - radius, y0 - radius, radius * 2, radius * 2);
     ctx.restore();
   }
 
@@ -1877,191 +2140,6 @@ export class CanvasRenderer {
     }
   }
 
-  private drawSchematicSymbol(
-    ctx: CanvasRenderingContext2D,
-    comp: CircuitComponent,
-    gridSize: number,
-    isBlown: boolean,
-    sim: SimulationResult
-  ): void {
-    const g = gridSize;
-    ctx.strokeStyle = isBlown ? '#ef4444' : '#38bdf8';
-    ctx.lineWidth = 2;
-    ctx.fillStyle = '#38bdf8';
-
-    switch (comp.type) {
-      case 'resistor': {
-        ctx.beginPath();
-        ctx.moveTo(-g * 2, 0);
-        ctx.lineTo(-g * 1, 0);
-        ctx.lineTo(-g * 0.7, -g * 0.4);
-        ctx.lineTo(-g * 0.3, g * 0.4);
-        ctx.lineTo(g * 0.1, -g * 0.4);
-        ctx.lineTo(g * 0.5, g * 0.4);
-        ctx.lineTo(g * 0.8, -g * 0.4);
-        ctx.lineTo(g * 1, 0);
-        ctx.lineTo(g * 2, 0);
-        ctx.stroke();
-
-        ctx.font = '10px "JetBrains Mono", monospace';
-        ctx.fillText(`${comp.properties.resistance ?? 330}Ω`, -g * 0.8, -g * 0.7);
-        break;
-      }
-
-      case 'ac_source': {
-        ctx.beginPath();
-        ctx.arc(0, 0, g * 0.8, 0, Math.PI * 2);
-        ctx.moveTo(-g * 2, 0);
-        ctx.lineTo(-g * 0.8, 0);
-        ctx.moveTo(g * 0.8, 0);
-        ctx.lineTo(g * 2, 0);
-        // Sine symbol inside
-        ctx.moveTo(-g * 0.4, 0);
-        ctx.quadraticCurveTo(-g * 0.2, -g * 0.5, 0, 0);
-        ctx.quadraticCurveTo(g * 0.2, g * 0.5, g * 0.4, 0);
-        ctx.stroke();
-        break;
-      }
-
-      case 'inductor': {
-        ctx.beginPath();
-        ctx.moveTo(-g * 2, 0);
-        ctx.lineTo(-g * 1.2, 0);
-        ctx.moveTo(g * 1.2, 0);
-        ctx.lineTo(g * 2, 0);
-        for (let i = -2; i <= 1; i++) {
-          ctx.arc(i * (g * 0.6) + g * 0.3, 0, g * 0.3, Math.PI, 0);
-        }
-        ctx.stroke();
-        break;
-      }
-
-      case 'battery': {
-        ctx.beginPath();
-        ctx.moveTo(-g * 2, 0);
-        ctx.lineTo(-g * 0.4, 0);
-        ctx.moveTo(g * 0.4, 0);
-        ctx.lineTo(g * 2, 0);
-        ctx.moveTo(-g * 0.4, -g * 0.3);
-        ctx.lineTo(-g * 0.4, g * 0.3);
-        ctx.moveTo(g * 0.4, -g * 0.7);
-        ctx.lineTo(g * 0.4, g * 0.7);
-        ctx.stroke();
-
-        ctx.font = 'bold 10px "JetBrains Mono", monospace';
-        ctx.fillText('+', g * 0.6, -g * 0.5);
-        ctx.fillText(`${comp.properties.voltage ?? 9}V`, -g * 0.6, -g * 0.9);
-        break;
-      }
-
-      case 'led':
-      case 'rgb_led':
-      case 'diode': {
-        ctx.beginPath();
-        ctx.moveTo(-g * 1, 0);
-        ctx.lineTo(-g * 0.4, 0);
-        ctx.moveTo(g * 0.4, 0);
-        ctx.lineTo(g * 1, 0);
-        ctx.moveTo(-g * 0.4, -g * 0.5);
-        ctx.lineTo(g * 0.4, 0);
-        ctx.lineTo(-g * 0.4, g * 0.5);
-        ctx.closePath();
-        ctx.stroke();
-        ctx.moveTo(g * 0.4, -g * 0.5);
-        ctx.lineTo(g * 0.4, g * 0.5);
-        ctx.stroke();
-
-        if (comp.type === 'led' || comp.type === 'rgb_led') {
-          ctx.beginPath();
-          ctx.moveTo(0, -g * 0.5);
-          ctx.lineTo(g * 0.3, -g * 0.9);
-          ctx.moveTo(g * 0.3, -g * 0.4);
-          ctx.lineTo(g * 0.6, -g * 0.8);
-          ctx.stroke();
-        }
-        break;
-      }
-
-      case 'dc_motor': {
-        ctx.beginPath();
-        ctx.moveTo(-g * 2, 0);
-        ctx.lineTo(-g * 0.7, 0);
-        ctx.moveTo(g * 0.7, 0);
-        ctx.lineTo(g * 2, 0);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(0, 0, g * 0.7, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.font = 'bold 12px monospace';
-        ctx.fillStyle = ctx.strokeStyle;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('M', 0, 1);
-        break;
-      }
-
-      case 'fuse': {
-        ctx.beginPath();
-        ctx.moveTo(-g * 2, 0);
-        ctx.lineTo(-g * 0.8, 0);
-        ctx.moveTo(g * 0.8, 0);
-        ctx.lineTo(g * 2, 0);
-        ctx.stroke();
-        ctx.strokeRect(-g * 0.8, -g * 0.3, g * 1.6, g * 0.6);
-        ctx.beginPath();
-        ctx.moveTo(-g * 0.8, 0);
-        ctx.lineTo(g * 0.8, 0);
-        ctx.stroke();
-        break;
-      }
-
-      case 'capacitor': {
-        ctx.beginPath();
-        ctx.moveTo(-g * 1, 0);
-        ctx.lineTo(-g * 0.2, 0);
-        ctx.moveTo(g * 0.2, 0);
-        ctx.lineTo(g * 1, 0);
-        ctx.moveTo(-g * 0.2, -g * 0.6);
-        ctx.lineTo(-g * 0.2, g * 0.6);
-        ctx.moveTo(g * 0.2, -g * 0.6);
-        ctx.lineTo(g * 0.2, g * 0.6);
-        ctx.stroke();
-        break;
-      }
-
-      case 'switch': {
-        const isClosed = comp.properties.closed ?? false;
-        ctx.beginPath();
-        ctx.moveTo(-g * 1, 0);
-        ctx.lineTo(-g * 0.4, 0);
-        ctx.moveTo(g * 0.4, 0);
-        ctx.lineTo(g * 1, 0);
-        ctx.moveTo(-g * 0.4, 0);
-        ctx.lineTo(g * 0.4, isClosed ? 0 : -g * 0.45);
-        ctx.stroke();
-        break;
-      }
-
-      case 'ground': {
-        ctx.beginPath();
-        ctx.moveTo(0, -g * 0.4);
-        ctx.lineTo(0, 0);
-        ctx.moveTo(-g * 0.5, 0);
-        ctx.lineTo(g * 0.5, 0);
-        ctx.moveTo(-g * 0.3, g * 0.2);
-        ctx.lineTo(g * 0.3, g * 0.2);
-        ctx.moveTo(-g * 0.1, g * 0.4);
-        ctx.lineTo(g * 0.1, g * 0.4);
-        ctx.stroke();
-        break;
-      }
-
-      default:
-        this.drawWorkbenchBody(ctx, comp, gridSize, isBlown, sim);
-        break;
-    }
-  }
-
   private drawPins(rc: RenderContext, pinMap: Map<string, CircuitPin>): void {
     const { ctx, gridSize, hoveredPinId, wiringFromPinId } = rc;
 
@@ -2101,127 +2179,112 @@ export class CanvasRenderer {
       y: (sy - pan.y) / zoom,
     });
 
-    // 1. Digital Multimeter Probes & Flexible Silicone Cables
-    if (multimeter.enabled) {
-      let redX = multimeter.redProbe.x;
-      let redY = multimeter.redProbe.y;
-      if (multimeter.redProbe.attachedPinId && pinMap.has(multimeter.redProbe.attachedPinId)) {
-        const pin = pinMap.get(multimeter.redProbe.attachedPinId)!;
-        redX = pin.x * gridSize;
-        redY = pin.y * gridSize;
-      }
+    const place = (probe: { x: number; y: number; attachedPinId: string | null }) => {
+      const pin = probe.attachedPinId ? pinMap.get(probe.attachedPinId) : undefined;
+      return pin ? { x: pin.x * gridSize, y: pin.y * gridSize } : { x: probe.x, y: probe.y };
+    };
 
-      let blackX = multimeter.blackProbe.x;
-      let blackY = multimeter.blackProbe.y;
-      if (multimeter.blackProbe.attachedPinId && pinMap.has(multimeter.blackProbe.attachedPinId)) {
-        const pin = pinMap.get(multimeter.blackProbe.attachedPinId)!;
-        blackX = pin.x * gridSize;
-        blackY = pin.y * gridSize;
-      }
-
-      // Origin points on DMM terminal sockets
-      const dmmRedOrigin = toWorld(multimeter.x + 70, multimeter.y + 320);
-      const dmmBlackOrigin = toWorld(multimeter.x + 180, multimeter.y + 320);
-
-      // Draw Red Curly Cable
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(dmmRedOrigin.x, dmmRedOrigin.y);
-      const rDist = Math.hypot(redX - dmmRedOrigin.x, redY - dmmRedOrigin.y);
-      const rMidX = (dmmRedOrigin.x + redX) / 2;
-      const rMidY = (dmmRedOrigin.y + redY) / 2 + Math.min(80, rDist * 0.35);
-      ctx.quadraticCurveTo(rMidX, rMidY, redX, redY);
-      ctx.strokeStyle = 'rgba(239, 68, 68, 0.75)';
-      ctx.lineWidth = 3.5;
-      ctx.stroke();
-
-      // Draw Black Curly Cable
-      ctx.beginPath();
-      ctx.moveTo(dmmBlackOrigin.x, dmmBlackOrigin.y);
-      const bDist = Math.hypot(blackX - dmmBlackOrigin.x, blackY - dmmBlackOrigin.y);
-      const bMidX = (dmmBlackOrigin.x + blackX) / 2;
-      const bMidY = (dmmBlackOrigin.y + blackY) / 2 + Math.min(80, bDist * 0.35);
-      ctx.quadraticCurveTo(bMidX, bMidY, blackX, blackY);
-      ctx.strokeStyle = 'rgba(100, 116, 139, 0.75)';
-      ctx.lineWidth = 3.5;
-      ctx.stroke();
-      ctx.restore();
-
-      // Red Probe Handle & Needle Tip
-      ctx.save();
-      ctx.fillStyle = '#dc2626';
-      ctx.strokeStyle = '#ef4444';
-      ctx.lineWidth = 2;
-      ctx.shadowColor = '#ef4444';
-      ctx.shadowBlur = 8;
-      ctx.beginPath();
-      ctx.arc(redX, redY, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 9px monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('V+', redX, redY);
-
-      // Black Probe Handle & Needle Tip
-      ctx.fillStyle = '#0f172a';
-      ctx.strokeStyle = '#94a3b8';
-      ctx.shadowColor = '#000000';
-      ctx.shadowBlur = 6;
-      ctx.beginPath();
-      ctx.arc(blackX, blackY, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText('COM', blackX, blackY);
-      ctx.restore();
+    if (multimeter?.enabled) {
+      const jack = (dx: number) => toWorld(multimeter.x + dx, multimeter.y + 80);
+      this.drawTestLead(ctx, place(multimeter.blackProbe), jack(230), '#24262a', '#4b4f56');
+      this.drawTestLead(ctx, place(multimeter.redProbe), jack(290), '#b91c1c', '#ef5350');
     }
-
-    // 2. Oscilloscope Probes & Flexible Cables (one per channel)
-    if (oscilloscope.enabled) {
-      const channels = [
-        { probe: oscilloscope.probe, label: 'CH1', offset: 80, cable: 'rgba(234, 179, 8, 0.75)', body: '#ca8a04', rim: '#facc15' },
-        { probe: oscilloscope.probe2, label: 'CH2', offset: 150, cable: 'rgba(34, 211, 238, 0.75)', body: '#0891b2', rim: '#22d3ee' },
-      ];
-      for (const { probe, label, offset, cable, body, rim } of channels) {
-        const pin = probe.attachedPinId ? pinMap.get(probe.attachedPinId) : undefined;
-        const probeX = pin ? pin.x * gridSize : probe.x;
-        const probeY = pin ? pin.y * gridSize : probe.y;
-        const origin = toWorld(oscilloscope.x + offset, oscilloscope.y + 260);
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(origin.x, origin.y);
-        const reach = Math.hypot(probeX - origin.x, probeY - origin.y);
-        ctx.quadraticCurveTo(
-          (origin.x + probeX) / 2,
-          (origin.y + probeY) / 2 + Math.min(90, reach * 0.35),
-          probeX,
-          probeY
-        );
-        ctx.strokeStyle = cable;
-        ctx.lineWidth = 3.5;
-        ctx.stroke();
-
-        // Probe Clip Head
-        ctx.fillStyle = body;
-        ctx.strokeStyle = rim;
-        ctx.lineWidth = 2;
-        ctx.shadowColor = rim;
-        ctx.shadowBlur = 8;
-        ctx.beginPath();
-        ctx.arc(probeX, probeY, 7, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 9px monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, probeX, probeY);
-        ctx.restore();
-      }
+    if (oscilloscope?.enabled) {
+      const jack = (dx: number) => toWorld(oscilloscope.x + dx, oscilloscope.y + 220);
+      this.drawTestLead(ctx, place(oscilloscope.probe), jack(200), '#a16207', '#facc15', 'CH1');
+      this.drawTestLead(ctx, place(oscilloscope.probe2), jack(260), '#0e7490', '#22d3ee', 'CH2');
     }
   }
+
+  /** Test lead lying on the bench: steel needle on the contact, moulded handle, silicone cable to the jack */
+  private drawTestLead(
+    ctx: CanvasRenderingContext2D,
+    tip: { x: number; y: number },
+    jack: { x: number; y: number },
+    color: string,
+    shine: string,
+    tag?: string
+  ): void {
+    const angle = probeAngle(tip, jack);
+    const [c, s] = [Math.cos(angle), Math.sin(angle)];
+    const tail = { x: tip.x + c * PROBE_LENGTH, y: tip.y + s * PROBE_LENGTH };
+    const slack = Math.min(90, Math.hypot(jack.x - tail.x, jack.y - tail.y) * 0.45);
+
+    const cable = (style: string, width: number, dx = 0, dy = 0) => {
+      ctx.beginPath();
+      ctx.moveTo(tail.x + dx, tail.y + dy);
+      ctx.bezierCurveTo(tail.x + c * slack + dx, tail.y + s * slack + dy, jack.x + dx, jack.y - slack * 0.4 + dy, jack.x + dx, jack.y + dy);
+      ctx.strokeStyle = style;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    };
+    ctx.save();
+    ctx.lineCap = 'round';
+    cable('rgba(0, 0, 0, 0.3)', 6, 2, 5);
+    cable(color, 5);
+    cable(shine, 1.2, -0.8, -1);
+
+    ctx.translate(tip.x, tip.y);
+    ctx.rotate(angle);
+    // Shadow, needle, then the handle's outline: collar, finger guard, grip, strain relief
+    const handle = new Path2D(
+      'M12 -2.6 L20 -3.2 L20 -8 Q23 -8.6 24 -5 Q34 -6.6 48 -5.6 Q55 -5 58 -3 L66 -2.4 L66 2.4 L58 3 Q55 5 48 5.6 Q34 6.6 24 5 Q23 8.6 20 8 L20 3.2 L12 2.6 Z'
+    );
+    ctx.save();
+    ctx.rotate(-angle);
+    ctx.translate(2.5, 5);
+    ctx.rotate(angle);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+    ctx.fill(handle);
+    ctx.restore();
+
+    const steel = ctx.createLinearGradient(0, -1.6, 0, 1.6);
+    steel.addColorStop(0, '#f8fafc');
+    steel.addColorStop(1, '#7b838d');
+    ctx.fillStyle = steel;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(4, -1.5);
+    ctx.lineTo(13, -1.5);
+    ctx.lineTo(13, 1.5);
+    ctx.lineTo(4, 1.5);
+    ctx.fill();
+
+    const plastic = ctx.createLinearGradient(0, -8, 0, 8);
+    plastic.addColorStop(0, color);
+    plastic.addColorStop(0.32, shine);
+    plastic.addColorStop(0.5, color);
+    plastic.addColorStop(1, '#0b0c0e');
+    ctx.fillStyle = plastic;
+    ctx.fill(handle);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.lineWidth = 0.8;
+    for (let x = 30; x <= 46; x += 4) {
+      ctx.beginPath();
+      ctx.moveTo(x, -5);
+      ctx.lineTo(x, 5);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    if (tag) {
+      ctx.save();
+      ctx.font = 'bold 9px sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = shine;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
+      ctx.lineWidth = 3;
+      const at = { x: tip.x + c * 38 + 11, y: tip.y + s * 38 };
+      ctx.strokeText(tag, at.x, at.y);
+      ctx.fillText(tag, at.x, at.y);
+      ctx.restore();
+    }
+  }
+}
+
+const PROBE_LENGTH = 66;
+
+/** Probes point up at their contact, leaning a little towards their jack */
+function probeAngle(tip: { x: number; y: number }, jack: { x: number; y: number }): number {
+  return Math.PI / 2 - Math.max(-0.6, Math.min(0.6, (jack.x - tip.x) / 260));
 }

@@ -62,7 +62,7 @@ export const BottomNav3D: React.FC<BottomNav3DProps> = ({
           borderColor: theme.borderColor,
           boxShadow: `0 16px 45px rgba(0,0,0,0.88), 0 0 24px ${theme.accentGlow.replace('0.45', '0.16')}, inset 0 1px 0 rgba(255,255,255,0.22)`,
         }}
-        className="relative p-1.5 sm:p-2 rounded-2xl sm:rounded-3xl bg-gradient-to-b from-[#131d33]/95 via-[#0b1120]/98 to-[#050811]/98 backdrop-blur-2xl border border-b-[5px] border-b-black/95 flex items-center justify-center gap-1 sm:gap-2 transition-colors duration-200"
+        className="relative p-1.5 sm:p-2 rounded-2xl sm:rounded-3xl bg-gradient-to-b from-[#131d33]/95 via-[#0b1120]/[0.97] to-[#050811]/[0.97] backdrop-blur-2xl border border-b-[5px] border-b-black/95 flex items-center justify-center gap-1 sm:gap-2 transition-colors duration-200"
       >
         {items.map((item) => {
           const Icon = item.icon;

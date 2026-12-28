@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { ComponentType, SimulationResult } from '../../types/circuit';
 import { COMPONENT_REGISTRY } from '../../engine/ComponentRegistry';
-import { buildComponent3D } from '../3d/models3d';
+import { buildComponent3D } from '../3d/parts3d';
 
 export type Icon3DKind = ComponentType;
 
@@ -126,7 +126,7 @@ class SharedIcon3DRenderer {
       key.position.set(4, 7, 5);
       scene.add(key);
 
-      const rim = new THREE.DirectionalLight(0x22d3ee, 1.5);
+      const rim = new THREE.DirectionalLight(0xdbeafe, 1.5);
       rim.position.set(-5, 4, -4);
       scene.add(rim);
 
@@ -164,7 +164,11 @@ class SharedIcon3DRenderer {
       kind === 'led'
         ? { ...EMPTY_SIM, branchCurrents: new Map([[dummyComp.id, 0.02]]) }
         : EMPTY_SIM;
-    const root = buildComponent3D(dummyComp, sim, false);
+    const root = buildComponent3D(dummyComp, sim, false, {
+      // Compact screens render icons without reflections, like the low tier
+      perfTier: this.envTex ? 'high' : 'low',
+      forIcon: true,
+    });
 
     // Center & auto-frame bounding box at crisp 3/4 hero angle
     this.scene.add(root);
@@ -173,7 +177,7 @@ class SharedIcon3DRenderer {
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z, 0.8);
-    const dist = (maxDim / 2) / Math.tan((34 * Math.PI) / 360) * 1.45;
+    const dist = (maxDim / 2) / Math.tan((34 * Math.PI) / 360) * 1.05;
 
     this.camera.position.set(center.x + dist * 0.62, center.y + dist * 0.68, center.z + dist * 0.78);
     this.camera.lookAt(center);

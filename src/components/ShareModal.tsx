@@ -32,7 +32,7 @@ export interface ShareModalProps {
   onOpenProModal?: (highlightReason?: string) => void;
   onOpenLabReport?: () => void;
   onExportBlueprintImage?: () => void;
-  canvasElement?: HTMLCanvasElement | null;
+  getBoardPicture?: () => HTMLCanvasElement | null;
   onPromptRating?: () => void;
 }
 
@@ -48,7 +48,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   onOpenProModal,
   onOpenLabReport,
   onExportBlueprintImage,
-  canvasElement,
+  getBoardPicture,
   onPromptRating,
 }) => {
   const canExportPdf = hasPdfPack ?? billingService.hasPdfPack();
@@ -161,9 +161,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     });
 
     let circuitImgHtml = '';
-    if (canvasElement) {
+    const picture = getBoardPicture?.();
+    if (picture) {
       try {
-        const imgData = canvasElement.toDataURL('image/png');
+        const imgData = picture.toDataURL('image/png');
         circuitImgHtml = `
         <div style="margin: 16px 0; text-align: center;">
           <div style="font-size: 11pt; font-weight: bold; text-align: left; margin-bottom: 6px; color: #0f172a; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px;">

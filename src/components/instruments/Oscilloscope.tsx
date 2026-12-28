@@ -1,12 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { OscilloscopeState, SimulationResult } from '../../types/circuit';
 import { analyzeSignal, findScopeFrame, SampleBuffer, SIM_DT, SignalStats, sliceFrame, spectrum } from '../../engine/instruments';
-import { soundFX } from '../../audio/SoundFX';
-import { X, Play, Pause, Activity, BarChart2 } from 'lucide-react';
+import { X } from 'lucide-react';
+import { BncJack, PanelKey, RotaryKnob, Screw } from './hardware';
 
 export const SCOPE_HISTORY = 4096;
 const DIVS_X = 8;
 const DIVS_Y = 6;
+
+const VOLT_STEPS = [0.5, 1, 2, 5];
+const TIME_STEPS = [5, 10, 50, 200];
 
 interface ScopeTrace {
   color: string;
@@ -215,13 +218,8 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
     }
   });
 
-  const stepTriggerLevel = (direction: 1 | -1) => {
-    soundFX.playDialTick();
-    const current = state.triggerLevel ?? Math.round(frame?.level ?? 0);
-    const next = current + direction * (state.voltsDiv / 4);
-    const limit = state.voltsDiv * (DIVS_Y / 2);
-    onUpdateState({ triggerLevel: Math.max(-limit, Math.min(limit, next)) });
-  };
+  const levelStep = state.voltsDiv / 4;
+  const levelLimit = state.voltsDiv * (DIVS_Y / 2);
 
   // Window drag
   const startDrag = (clientX: number, clientY: number) => {
@@ -233,12 +231,12 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
   };
 
   const handleMouseDown = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('button, select, input')) return;
+    if ((e.target as HTMLElement).closest('button, select, input, [role="slider"]')) return;
     startDrag(e.clientX, e.clientY);
   };
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if ((e.target as HTMLElement).closest('button, select, input')) return;
+    if ((e.target as HTMLElement).closest('button, select, input, [role="slider"]')) return;
     if (e.touches.length === 1) {
       startDrag(e.touches[0].clientX, e.touches[0].clientY);
     }
@@ -289,177 +287,146 @@ export const Oscilloscope: React.FC<OscilloscopeProps> = ({
       ref={containerRef}
       onMouseDown={handleMouseDown}
       onTouchStart={handleTouchStart}
-      style={{ left: `${clampedLeft}px`, top: `${clampedTop}px`, width: `${safeWidth}px` }}
-      className="fixed z-40 max-w-[calc(100vw-20px)] bg-gradient-to-b from-[#172033] via-[#0b111e] to-[#050811] p-2.5 sm:p-3 rounded-[22px] shadow-[0_24px_60px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.18)] border-[3px] border-slate-700/80 border-b-[7px] border-b-black ring-1 ring-cyan-500/35 select-none cursor-grab active:cursor-grabbing font-mono touch-none overflow-hidden"
+      style={{
+        left: `${clampedLeft}px`,
+        top: `${clampedTop}px`,
+        width: `${safeWidth}px`,
+        background: 'linear-gradient(165deg, #4d5157, #25272b 40%, #17181b)',
+        boxShadow: '0 20px 36px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.3)',
+      }}
+      className="fixed z-40 max-w-[calc(100vw-20px)] p-2 rounded-2xl select-none cursor-grab active:cursor-grabbing font-sans touch-none"
     >
-      {/* Scope Header */}
-      <div className="flex items-center justify-between pb-2 border-b border-slate-800 text-cyan-400 text-xs font-display font-bold tracking-wider">
-        <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399] animate-pulse" />
-          <Activity className="w-4 h-4 text-emerald-400" />
-          <span>DSO-2000 SCOPE</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          {/* Waveform / FFT Toggle */}
-          <button
-            onClick={() => {
-              soundFX.playClick();
-              onUpdateState({ displayMode: state.displayMode === 'fft' ? 'waveform' : 'fft' });
-            }}
-            className={`p-1 px-2 rounded text-[10px] font-bold transition flex items-center gap-1 ${
-              state.displayMode === 'fft' ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-cyan-300'
-            }`}
+      <div
+        className="rounded-xl p-2 text-neutral-800"
+        style={{
+          background: 'linear-gradient(168deg, #e9eae5, #c4c7c1)',
+          boxShadow: 'inset 0 1px 0 #fff, inset 0 -2px 4px rgba(0,0,0,0.25)',
+        }}
+      >
+        <div className="flex items-center gap-1.5 pb-2 text-[11px] font-extrabold">
+          <Screw />
+          <span className="flex-1 truncate">DSO-2000</span>
+          <PanelKey
+            active={state.displayMode === 'fft'}
+            onClick={() => onUpdateState({ displayMode: state.displayMode === 'fft' ? 'waveform' : 'fft' })}
             title="Toggle FFT Frequency Spectrum Mode"
           >
-            <BarChart2 className="w-3 h-3" />
-            <span>{state.displayMode === 'fft' ? 'FFT' : 'WAVE'}</span>
-          </button>
-
-          <button
+            FFT
+          </PanelKey>
+          <PanelKey
+            active={state.running}
             onClick={() => onUpdateState({ running: !state.running })}
-            className={`p-1 px-2 rounded text-[10px] font-bold transition flex items-center gap-1 ${
-              state.running ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
-            }`}
+            title={state.running ? 'Hold the picture' : 'Run'}
           >
-            {state.running ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-            <span>{state.running ? 'RUN' : 'HOLD'}</span>
-          </button>
+            RUN
+          </PanelKey>
           <button
             onClick={onClose}
-            className="p-1 hover:bg-slate-800 rounded text-slate-400 hover:text-white transition"
+            aria-label="Close oscilloscope"
+            className="w-8 h-9 rounded-md flex items-center justify-center text-neutral-600 hover:text-black"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-      </div>
 
-      {/* Screen Container (Recessed CRT/OLED Bezel) */}
-      <div className="mt-2.5 relative border-[4px] border-slate-950 rounded-xl overflow-hidden bg-black shadow-[inset_0_4px_18px_rgba(0,0,0,0.9),0_0_20px_rgba(16,185,129,0.12)] ring-1 ring-white/10">
-        <canvas ref={canvasRef} width={360} height={160} className="w-full h-40 block" />
+        {/* Recessed screen */}
+        <div className="relative rounded-lg p-1.5 bg-[#101113] shadow-[inset_0_3px_8px_#000,0_1px_0_#fff]">
+          <canvas ref={canvasRef} width={360} height={160} className="w-full h-40 block rounded" />
+          <div className="absolute inset-1.5 rounded pointer-events-none bg-[linear-gradient(150deg,rgba(255,255,255,0.09),transparent_38%)]" />
 
-        <div className="absolute top-1.5 left-2 flex flex-col gap-0.5 text-[10px] font-mono font-bold bg-black/60 px-2 py-0.5 rounded">
-          {ch1On && <span className="text-yellow-300">1: {describe(stats1)}</span>}
-          {ch2On && <span className="text-cyan-300">2: {describe(stats2)}</span>}
-          {!ch1On && !ch2On && <span className="text-slate-400">Drag a probe onto a pin</span>}
-        </div>
-
-        <div className="absolute top-1.5 right-2 text-[10px] font-bold text-orange-300 bg-black/60 px-1.5 py-0.5 rounded">
-          {triggerStatus}
-        </div>
-
-        {tooFast && (
-          <div className="absolute bottom-1.5 left-2 text-[9px] font-bold text-amber-300 bg-black/70 px-1.5 py-0.5 rounded">
-            {maxSourceHz}Hz too fast to sample
+          <div className="absolute top-2.5 left-3 flex flex-col gap-0.5 text-[10px] font-mono font-bold">
+            {ch1On && <span className="text-yellow-300">1: {describe(stats1)}</span>}
+            {ch2On && <span className="text-cyan-300">2: {describe(stats2)}</span>}
+            {!ch1On && !ch2On && <span className="text-slate-300">Drag a probe onto a pin</span>}
           </div>
-        )}
-
-        <div className={`absolute right-2 text-[10px] text-cyan-400/80 bg-black/60 px-2 py-0.5 rounded ${state.displayMode === 'fft' ? 'bottom-6' : 'bottom-1.5'}`}>
-          {state.displayMode === 'fft' ? 'FFT SPECTRUM' : `${state.voltsDiv}V/DIV | ${state.timeDivMs}ms/DIV`}
-        </div>
-      </div>
-
-      {/* Scope Controls */}
-      <div className="mt-2.5 grid grid-cols-2 gap-1.5 sm:gap-2 text-xs">
-        <div className="bg-slate-950/80 p-1.5 sm:p-2 rounded-lg border border-slate-800 flex flex-col gap-1.5 min-w-0">
-          <span className="text-slate-400 text-[10px] leading-none">Volts / Div</span>
-          <div className="grid grid-cols-4 gap-0.5 sm:gap-1">
-            {[0.5, 1.0, 2.0, 5.0].map((v) => (
-              <button
-                key={v}
-                onClick={() => {
-                  soundFX.playDialTick();
-                  onUpdateState({ voltsDiv: v });
-                }}
-                className={`game-btn px-0.5 sm:px-1 py-1 rounded-lg border-b-[3px] text-[9px] sm:text-[10px] font-bold text-center truncate ${
-                  state.voltsDiv === v ? 'game-btn-cyan' : 'game-btn-slate'
-                }`}
-              >
-                {v}V
-              </button>
-            ))}
+          <div className="absolute top-2.5 right-3 text-[10px] font-mono font-bold text-orange-300">{triggerStatus}</div>
+          {tooFast && (
+            <div className="absolute bottom-2.5 left-3 text-[9px] font-mono font-bold text-amber-300">
+              {maxSourceHz}Hz too fast to sample
+            </div>
+          )}
+          <div
+            className={`absolute right-3 text-[10px] font-mono text-cyan-300 ${
+              state.displayMode === 'fft' ? 'bottom-7' : 'bottom-2.5'
+            }`}
+          >
+            {state.displayMode === 'fft' ? 'FFT SPECTRUM' : `${state.voltsDiv}V/DIV | ${state.timeDivMs}ms/DIV`}
           </div>
         </div>
 
-        <div className="bg-slate-950/80 p-1.5 sm:p-2 rounded-lg border border-slate-800 flex flex-col gap-1.5 min-w-0">
-          <span className="text-slate-400 text-[10px] leading-none">Time / Div</span>
-          <div className="grid grid-cols-4 gap-0.5 sm:gap-1">
-            {[5, 10, 50, 200].map((t) => (
-              <button
-                key={t}
-                onClick={() => {
-                  soundFX.playDialTick();
-                  onUpdateState({ timeDivMs: t });
-                }}
-                className={`game-btn px-0.5 sm:px-1 py-1 rounded-lg border-b-[3px] text-[9px] sm:text-[10px] font-bold text-center truncate ${
-                  state.timeDivMs === t ? 'game-btn-cyan' : 'game-btn-slate'
-                }`}
-              >
-                {t < 100 ? `${t}ms` : `${t / 1000}s`}
-              </button>
-            ))}
+        <div className="mt-2 grid grid-cols-3 text-center text-[10px] font-bold">
+          <div className="flex flex-col items-center">
+            <RotaryKnob
+              label="Volts per division"
+              size={40}
+              value={Math.max(0, VOLT_STEPS.indexOf(state.voltsDiv))}
+              min={0}
+              max={VOLT_STEPS.length - 1}
+              step={1}
+              valueText={`${state.voltsDiv} V`}
+              onChange={(i) => onUpdateState({ voltsDiv: VOLT_STEPS[i] })}
+              marks={VOLT_STEPS}
+              activeMark={VOLT_STEPS.indexOf(state.voltsDiv)}
+            />
+            <span>VOLTS/DIV</span>
+          </div>
+          <div className="flex flex-col items-center">
+            <RotaryKnob
+              label="Time per division"
+              size={40}
+              value={Math.max(0, TIME_STEPS.indexOf(state.timeDivMs))}
+              min={0}
+              max={TIME_STEPS.length - 1}
+              step={1}
+              valueText={`${state.timeDivMs} ms`}
+              onChange={(i) => onUpdateState({ timeDivMs: TIME_STEPS[i] })}
+              marks={TIME_STEPS}
+              activeMark={TIME_STEPS.indexOf(state.timeDivMs)}
+            />
+            <span>TIME ms/DIV</span>
+          </div>
+          <div className="flex flex-col items-center">
+            <RotaryKnob
+              label="Trigger level"
+              size={40}
+              value={Math.max(-levelLimit, Math.min(levelLimit, state.triggerLevel ?? frame?.level ?? 0))}
+              min={-levelLimit}
+              max={levelLimit}
+              step={levelStep}
+              valueText={state.triggerLevel === null ? 'automatic' : `${state.triggerLevel.toFixed(2)} V`}
+              onChange={(triggerLevel) => onUpdateState({ triggerLevel })}
+              marks={['−', '', '0', '', '+']}
+            />
+            <span>LEVEL {state.triggerLevel === null ? '50%' : `${state.triggerLevel.toFixed(2)}V`}</span>
           </div>
         </div>
-      </div>
 
-      {/* Trigger */}
-      <div className="mt-2 grid grid-cols-[auto_1fr_1fr_auto_auto_auto] items-center gap-1 bg-slate-950/80 p-1.5 sm:p-2 rounded-lg border border-slate-800 text-[9px] sm:text-[10px] font-bold">
-        <span className="text-slate-400 font-normal pr-0.5 sm:pr-1">Trigger</span>
-        <button
-          onClick={() => {
-            soundFX.playDialTick();
-            onUpdateState({ triggerMode: state.triggerMode === 'auto' ? 'normal' : 'auto' });
-          }}
-          title="AUTO keeps drawing without a trigger, NORM waits for one"
-          className="game-btn game-btn-slate px-1 py-1 rounded-lg border-b-[3px]"
-        >
-          {state.triggerMode === 'auto' ? 'AUTO' : 'NORM'}
-        </button>
-        <button
-          onClick={() => {
-            soundFX.playDialTick();
-            onUpdateState({ triggerEdge: state.triggerEdge === 'rise' ? 'fall' : 'rise' });
-          }}
-          title="Trigger edge"
-          className="game-btn game-btn-slate px-1 py-1 rounded-lg border-b-[3px]"
-        >
-          {state.triggerEdge === 'rise' ? '↑ RISE' : '↓ FALL'}
-        </button>
-        <button
-          onClick={() => stepTriggerLevel(-1)}
-          aria-label="Lower trigger level"
-          className="game-btn game-btn-slate px-2 sm:px-2.5 py-1 rounded-lg border-b-[3px]"
-        >
-          −
-        </button>
-        <button
-          onClick={() => {
-            soundFX.playDialTick();
-            onUpdateState({ triggerLevel: null });
-          }}
-          title="Set the level to the middle of the signal"
-          className="min-w-[38px] sm:min-w-[46px] py-1 text-orange-300 text-center"
-        >
-          {state.triggerLevel === null ? '50%' : `${state.triggerLevel.toFixed(2)}V`}
-        </button>
-        <button
-          onClick={() => stepTriggerLevel(1)}
-          aria-label="Raise trigger level"
-          className="game-btn game-btn-slate px-2 sm:px-2.5 py-1 rounded-lg border-b-[3px]"
-        >
-          +
-        </button>
-      </div>
-
-      <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] bg-slate-950/50 p-1.5 rounded px-2 text-slate-400">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <div className="w-2.5 h-2.5 shrink-0 rounded-full bg-yellow-400" />
-          <span>CH1:</span>
-          <span className="text-yellow-300 font-bold truncate">{state.probe.attachedPinId ?? 'Open'}</span>
-        </div>
-        <div className="flex items-center gap-1.5 min-w-0">
-          <div className="w-2.5 h-2.5 shrink-0 rounded-full bg-cyan-400" />
-          <span>CH2:</span>
-          <span className="text-cyan-300 font-bold truncate">{state.probe2.attachedPinId ?? 'Open'}</span>
+        <div className="mt-2 flex items-center gap-1.5">
+          <PanelKey
+            active={state.triggerMode === 'normal'}
+            lamp="#f59e0b"
+            onClick={() => onUpdateState({ triggerMode: state.triggerMode === 'auto' ? 'normal' : 'auto' })}
+            title="AUTO keeps drawing without a trigger, NORM waits for one"
+          >
+            NORM
+          </PanelKey>
+          <PanelKey
+            onClick={() => onUpdateState({ triggerEdge: state.triggerEdge === 'rise' ? 'fall' : 'rise' })}
+            title="Trigger edge"
+          >
+            {state.triggerEdge === 'rise' ? '↑' : '↓'}
+          </PanelKey>
+          <PanelKey
+            active={state.triggerLevel === null}
+            onClick={() => onUpdateState({ triggerLevel: null })}
+            title="Set the level to the middle of the signal"
+          >
+            50%
+          </PanelKey>
+          <div className="flex-1 flex justify-end gap-3">
+            <BncJack ring="#eab308" label={state.probe.attachedPinId?.split(':')[1] ?? 'CH1'} />
+            <BncJack ring="#06b6d4" label={state.probe2.attachedPinId?.split(':')[1] ?? 'CH2'} />
+          </div>
         </div>
       </div>
     </div>

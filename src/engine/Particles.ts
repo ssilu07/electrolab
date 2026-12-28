@@ -4,7 +4,7 @@
 // Electric Plasma Arcs, Debris Shards, Spark Trails, & Screen Shake
 // ============================================================================
 
-import { Particle, CircuitWire, CircuitPin } from '../types/circuit';
+import { Particle } from '../types/circuit';
 
 interface Shockwave {
   x: number;
@@ -44,6 +44,40 @@ interface DebrisShard {
   color: string;
   life: number;
   maxLife: number;
+}
+
+const DOT_STOPS: Record<string, [number, string][]> = {
+  smoke: [[0.1, 'rgba(226, 232, 240, 0.72)'], [0.55, 'rgba(148, 163, 184, 0.42)'], [1, 'rgba(30, 41, 59, 0)']],
+  ember: [[0.1, 'rgba(251, 146, 60, 0.85)'], [0.5, 'rgba(148, 163, 184, 0.55)'], [1, 'rgba(15, 23, 42, 0)']],
+  fire: [
+    [0, 'rgba(255, 255, 255, 1)'],
+    [0.28, 'rgba(254, 240, 138, 0.9)'],
+    [0.58, 'rgba(249, 115, 22, 0.65)'],
+    [0.85, 'rgba(220, 38, 38, 0.3)'],
+    [1, 'rgba(220, 38, 38, 0)'],
+  ],
+};
+const dots = new Map<string, HTMLCanvasElement>();
+
+/**
+ * Ready-made soft dot: a named one above, or a halo in any hex colour. Stamping it is far
+ * cheaper on phones than a new gradient or a shadow blur for each of a hundred particles.
+ */
+function softDot(name: string): HTMLCanvasElement {
+  let dot = dots.get(name);
+  if (!dot) {
+    dot = document.createElement('canvas');
+    dot.width = dot.height = 96;
+    const ctx = dot.getContext('2d');
+    if (ctx) {
+      const g = ctx.createRadialGradient(48, 48, 0, 48, 48, 48);
+      for (const [at, color] of DOT_STOPS[name] ?? [[0, `${name}b0`], [0.4, `${name}40`], [1, `${name}00`]]) g.addColorStop(at as number, color as string);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 96, 96);
+    }
+    dots.set(name, dot);
+  }
+  return dot;
 }
 
 export class ParticleSystem {
@@ -146,7 +180,7 @@ export class ParticleSystem {
   /**
    * Spawn cinematic multi-stage explosion at (x, y) with fireball, arcs, debris, and billowing volumetric smoke
    */
-  public triggerExplosion(x: number, y: number, color: string = '#f97316'): void {
+  public triggerExplosion(x: number, y: number, color: string = '#f97316', power = 1): void {
     this.addTrauma(0.95);
 
     // 1. Multi-layer blinding fireball flashes
@@ -154,7 +188,7 @@ export class ParticleSystem {
       x,
       y,
       radius: 18,
-      maxRadius: 115,
+      maxRadius: 115 * power,
       alpha: 1.0,
       color: '#ffffff',
     });
@@ -162,7 +196,7 @@ export class ParticleSystem {
       x,
       y,
       radius: 10,
-      maxRadius: 85,
+      maxRadius: 85 * power,
       alpha: 0.95,
       color: '#f97316',
     });
@@ -172,7 +206,7 @@ export class ParticleSystem {
       x,
       y,
       radius: 4,
-      maxRadius: 58,
+      maxRadius: 58 * power,
       alpha: 1.0,
       color: '#ffffff',
       width: 4.5,
@@ -181,7 +215,7 @@ export class ParticleSystem {
       x,
       y,
       radius: 8,
-      maxRadius: 96,
+      maxRadius: 96 * power,
       alpha: 0.95,
       color,
       width: 3.5,
@@ -190,7 +224,7 @@ export class ParticleSystem {
       x,
       y,
       radius: 2,
-      maxRadius: 128,
+      maxRadius: 128 * power,
       alpha: 0.85,
       color: '#38bdf8',
       width: 2.2,
@@ -201,7 +235,7 @@ export class ParticleSystem {
       this.spawnElectricArc(
         x,
         y,
-        36 + Math.random() * 44,
+        (36 + Math.random() * 44) * power,
         i % 2 === 0 ? '#fef08a' : '#38bdf8',
         2.0 + Math.random() * 1.2
       );
@@ -211,7 +245,7 @@ export class ParticleSystem {
     const sparkCount = 60;
     for (let i = 0; i < sparkCount; i++) {
       const angle = Math.random() * Math.PI * 2;
-      const speed = 2.2 + Math.random() * 7.8;
+      const speed = (2.2 + Math.random() * 7.8) * power;
       const roll = Math.random();
       const sparkColor =
         roll > 0.65 ? '#ffffff' : roll > 0.35 ? '#fde047' : roll > 0.12 ? '#fb923c' : '#ef4444';
@@ -253,7 +287,7 @@ export class ParticleSystem {
     }
 
     // 6. Thick, high-visibility rising volumetric smoke plume (light-catching silver-ash + warm ember base)
-    const smokeCount = 34;
+    const smokeCount = Math.round(34 * power);
     for (let i = 0; i < smokeCount; i++) {
       const angle = Math.random() * Math.PI * 2;
       const speed = 0.4 + Math.random() * 1.9;
@@ -360,75 +394,9 @@ export class ParticleSystem {
   }
 
   /**
-   * Spawn and update electron particles traveling along wires
-   */
-  public updateElectrons(
-    wires: CircuitWire[],
-    pinMap: Map<string, CircuitPin>,
-    gridSize: number,
-    _dt: number
-  ): void {
-    const existingElectrons = this.particles.filter((p) => p.type === 'electron');
-    const existingByWire = new Map<string, number>();
-    for (const e of existingElectrons) {
-      if (e.pathWireId) {
-        existingByWire.set(e.pathWireId, (existingByWire.get(e.pathWireId) ?? 0) + 1);
-      }
-    }
-
-    for (const wire of wires) {
-      const current = wire.current;
-      const absI = Math.abs(current);
-      if (absI < 0.0005) continue;
-
-      const fromPin = pinMap.get(wire.fromPinId);
-      const toPin = pinMap.get(wire.toPinId);
-      if (!fromPin || !toPin) continue;
-
-      const p1x = fromPin.x * gridSize;
-      const p1y = fromPin.y * gridSize;
-      const p2x = toPin.x * gridSize;
-      const p2y = toPin.y * gridSize;
-      const dist = Math.hypot(p2x - p1x, p2y - p1y);
-
-      const density = Math.min(18, Math.max(3, Math.floor(dist / 16)));
-      const currentCount = existingByWire.get(wire.id) ?? 0;
-
-      if (currentCount < density && Math.random() < 0.45) {
-        const speed = Math.min(3.2, Math.max(0.4, Math.log10(absI * 1000 + 1) * 0.75));
-        const direction = current >= 0 ? 1 : -1;
-
-        let particleColor = '#38bdf8';
-        if (absI > 1.5) {
-          particleColor = '#ef4444';
-        } else if (absI > 0.4) {
-          particleColor = '#f59e0b';
-        }
-
-        this.particles.push({
-          id: this.nextId++,
-          type: 'electron',
-          x: 0,
-          y: 0,
-          vx: 0,
-          vy: 0,
-          life: 1.0,
-          maxLife: 6.0,
-          size: absI > 1.0 ? 2.6 : 2,
-          color: particleColor,
-          alpha: 1.0,
-          pathWireId: wire.id,
-          pathT: direction > 0 ? 0 : 1,
-          speed: speed * direction,
-        });
-      }
-    }
-  }
-
-  /**
    * Physics step for all particles, shockwaves, flashes, arcs, and debris
    */
-  public update(dt: number, wires: CircuitWire[], pinMap: Map<string, CircuitPin>, gridSize: number): void {
+  public update(dt: number): void {
     this.time += dt;
 
     // Decay screen shake trauma smoothly
@@ -470,11 +438,6 @@ export class ParticleSystem {
       d.angle += d.spin * dt;
     }
 
-    this.updateElectrons(wires, pinMap, gridSize, dt);
-
-    const wireMap = new Map<string, CircuitWire>();
-    for (const w of wires) wireMap.set(w.id, w);
-
     // Update shockwaves
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
       const sw = this.shockwaves[i];
@@ -495,78 +458,26 @@ export class ParticleSystem {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
 
-      if (p.type === 'electron') {
-        const wire = p.pathWireId ? wireMap.get(p.pathWireId) : undefined;
-        if (!wire || !p.pathWireId) {
-          this.particles.splice(i, 1);
-          continue;
-        }
+      p.life -= dt / p.maxLife;
+      if (p.life <= 0) {
+        this.particles.splice(i, 1);
+        continue;
+      }
 
-        const fromPin = pinMap.get(wire.fromPinId);
-        const toPin = pinMap.get(wire.toPinId);
-        if (!fromPin || !toPin) {
-          this.particles.splice(i, 1);
-          continue;
-        }
+      p.prevX = p.x;
+      p.prevY = p.y;
+      p.alpha = Math.max(0, p.life);
+      p.x += p.vx * 60 * dt;
+      p.y += p.vy * 60 * dt;
 
-        const absI = Math.abs(wire.current);
-        if (absI < 0.0005) {
-          this.particles.splice(i, 1);
-          continue;
-        }
-
-        const p1x = fromPin.x * gridSize;
-        const p1y = fromPin.y * gridSize;
-        const p2x = toPin.x * gridSize;
-        const p2y = toPin.y * gridSize;
-        const dist = Math.hypot(p2x - p1x, p2y - p1y);
-
-        const stepT = ((p.speed ?? 1.0) * 85 * dt) / Math.max(20, dist);
-        p.pathT = (p.pathT ?? 0) + stepT;
-
-        if (p.pathT > 1 || p.pathT < 0) {
-          this.particles.splice(i, 1);
-          continue;
-        }
-
-        const t = p.pathT;
-        const midX = (p1x + p2x) / 2;
-        const midY = (p1y + p2y) / 2 + Math.min(28, dist * 0.14);
-
-        const omt = 1 - t;
-        const newX = omt * omt * p1x + 2 * omt * t * midX + t * t * p2x;
-        const newY = omt * omt * p1y + 2 * omt * t * midY + t * t * p2y;
-        if (p.x !== 0 || p.y !== 0) {
-          p.prevX = p.x;
-          p.prevY = p.y;
-        } else {
-          p.prevX = newX;
-          p.prevY = newY;
-        }
-        p.x = newX;
-        p.y = newY;
-      } else {
-        p.life -= dt / p.maxLife;
-        if (p.life <= 0) {
-          this.particles.splice(i, 1);
-          continue;
-        }
-
-        p.prevX = p.x;
-        p.prevY = p.y;
-        p.alpha = Math.max(0, p.life);
-        p.x += p.vx * 60 * dt;
-        p.y += p.vy * 60 * dt;
-
-        if (p.type === 'spark') {
-          p.vy += 6.0 * dt; // gravity
-          p.vx *= 0.965; // air drag
-        } else if (p.type === 'smoke') {
-          p.size += 12.5 * dt; // rich volumetric expansion
-          // Gentle sinusoidal thermal curl as smoke rises
-          p.vx += Math.sin(this.time * 4 + p.id) * 0.04;
-          p.vx *= 0.98;
-        }
+      if (p.type === 'spark') {
+        p.vy += 6.0 * dt; // gravity
+        p.vx *= 0.965; // air drag
+      } else if (p.type === 'smoke') {
+        p.size += 12.5 * dt; // rich volumetric expansion
+        // Gentle sinusoidal thermal curl as smoke rises
+        p.vx += Math.sin(this.time * 4 + p.id) * 0.04;
+        p.vx *= 0.98;
       }
     }
   }
@@ -581,20 +492,9 @@ export class ParticleSystem {
       const r = Math.max(1, p.size);
       const a = Math.max(0, Math.min(1, p.alpha * 0.72));
       ctx.save();
-      const smokeGrad = ctx.createRadialGradient(p.x, p.y, r * 0.1, p.x, p.y, r);
-      if (p.color === '#fb923c' || p.color === '#f97316') {
-        smokeGrad.addColorStop(0, `rgba(251, 146, 60, ${a * 0.85})`);
-        smokeGrad.addColorStop(0.45, `rgba(148, 163, 184, ${a * 0.55})`);
-        smokeGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
-      } else {
-        smokeGrad.addColorStop(0, `rgba(226, 232, 240, ${a * 0.72})`);
-        smokeGrad.addColorStop(0.5, `rgba(148, 163, 184, ${a * 0.42})`);
-        smokeGrad.addColorStop(1, 'rgba(30, 41, 59, 0)');
-      }
-      ctx.fillStyle = smokeGrad;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.fill();
+      const hot = p.color === '#fb923c' || p.color === '#f97316';
+      ctx.globalAlpha = a;
+      ctx.drawImage(softDot(hot ? 'ember' : 'smoke'), p.x - r, p.y - r, r * 2, r * 2);
       ctx.restore();
     }
 
@@ -603,16 +503,8 @@ export class ParticleSystem {
       if (f.alpha <= 0) continue;
       const r = Math.max(1, f.radius);
       ctx.save();
-      const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r);
-      grad.addColorStop(0, `rgba(255, 255, 255, ${f.alpha})`);
-      grad.addColorStop(0.28, `rgba(254, 240, 138, ${f.alpha * 0.9})`);
-      grad.addColorStop(0.58, `rgba(249, 115, 22, ${f.alpha * 0.65})`);
-      grad.addColorStop(0.85, `rgba(220, 38, 38, ${f.alpha * 0.3})`);
-      grad.addColorStop(1, 'rgba(220, 38, 38, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.globalAlpha = Math.min(1, f.alpha);
+      ctx.drawImage(softDot('fire'), f.x - r, f.y - r, r * 2, r * 2);
       ctx.restore();
     }
 
@@ -623,10 +515,11 @@ export class ParticleSystem {
       ctx.beginPath();
       ctx.arc(sw.x, sw.y, r, 0, Math.PI * 2);
       ctx.strokeStyle = sw.color;
+      ctx.lineWidth = sw.width * 3.5;
+      ctx.globalAlpha = sw.alpha * 0.22;
+      ctx.stroke();
       ctx.lineWidth = sw.width;
       ctx.globalAlpha = sw.alpha * 0.9;
-      ctx.shadowColor = sw.color;
-      ctx.shadowBlur = 16;
       ctx.stroke();
       ctx.restore();
     }
@@ -644,9 +537,11 @@ export class ParticleSystem {
       ctx.lineWidth = arc.width;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
+      ctx.lineWidth = arc.width * 4;
+      ctx.globalAlpha = Math.max(0, arc.alpha) * 0.28;
+      ctx.stroke();
+      ctx.lineWidth = arc.width;
       ctx.globalAlpha = Math.max(0, arc.alpha);
-      ctx.shadowColor = arc.color;
-      ctx.shadowBlur = 14;
       ctx.stroke();
 
       // White-hot inner lightning core
@@ -684,14 +579,12 @@ export class ParticleSystem {
         ctx.strokeStyle = p.color;
         ctx.lineWidth = s * 1.15;
         ctx.lineCap = 'round';
-        ctx.shadowColor = p.color;
-        ctx.shadowBlur = 10;
         ctx.stroke();
       }
 
+      const halo = s * 3.4;
+      ctx.drawImage(softDot(p.color), p.x - halo, p.y - halo, halo * 2, halo * 2);
       ctx.fillStyle = p.color;
-      ctx.shadowColor = p.color;
-      ctx.shadowBlur = 10;
       ctx.beginPath();
       ctx.arc(p.x, p.y, s, 0, Math.PI * 2);
       ctx.fill();
@@ -700,40 +593,6 @@ export class ParticleSystem {
       ctx.beginPath();
       ctx.arc(p.x, p.y, s * 0.45, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
-    }
-
-    // 7. Electron Flow Comet Trails
-    for (const p of this.particles) {
-      if (p.type !== 'electron') continue;
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, p.alpha));
-      const s = Math.max(0.1, p.size);
-
-      if (p.prevX !== undefined && p.prevY !== undefined && (p.x !== p.prevX || p.y !== p.prevY)) {
-        ctx.beginPath();
-        ctx.moveTo(p.prevX, p.prevY);
-        ctx.lineTo(p.x, p.y);
-        ctx.strokeStyle = p.color;
-        ctx.lineWidth = s * 1.2;
-        ctx.lineCap = 'round';
-        ctx.shadowColor = p.color;
-        ctx.shadowBlur = 4;
-        ctx.stroke();
-      }
-
-      ctx.fillStyle = p.color;
-      ctx.shadowColor = p.color;
-      ctx.shadowBlur = 5;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, s * 1.6, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, s * 0.6, 0, Math.PI * 2);
-      ctx.fill();
-
       ctx.restore();
     }
   }
