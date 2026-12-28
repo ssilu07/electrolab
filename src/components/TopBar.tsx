@@ -8,6 +8,7 @@ import { notificationService } from '../services/notificationService';
 import { useI18n } from '../services/i18nService';
 import { gameProgressService, getLevelFromXp, GameProgressState } from '../services/gameProgressService';
 import { CHALLENGE_LEVELS } from '../data/challenges';
+import { version } from '../../package.json';
 import { ComponentIcon3D } from './icons3d/ComponentIcon3D';
 import {
   Play,
@@ -795,7 +796,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <Download className="w-3.5 h-3.5" />
                     <span>Check Play Store Updates</span>
                   </div>
-                  <span className="text-[10px] text-cyan-300/80 font-mono">v1.0.12</span>
+                  <span className="text-[10px] text-cyan-300/80 font-mono">v{version}</span>
                 </button>
               )}
 
@@ -809,7 +810,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   className="w-full flex items-center justify-between px-3 py-1.5 rounded-xl text-[11px] text-slate-400 hover:text-slate-200 transition"
                 >
                   <span>{t.privacyPolicy}</span>
-                  <span className="text-[9px] font-mono text-cyan-400">v1.0.12</span>
+                  <span className="text-[9px] font-mono text-cyan-400">v{version}</span>
                 </button>
               )}
             </div>

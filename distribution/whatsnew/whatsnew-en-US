@@ -1,6 +1,6 @@
-ElectroLab v1.0.18 — Real Instruments, New Experiments & Instant 3D!
-• Real Multimeter (DC/AC V, mA, Ohms, Continuity, HOLD) & 2-channel Oscilloscope with FFT & Trigger
-• 4 new Real Experiments: Emergency Light, Home Fuse Overload, Mobile Charger & Smart Farm Pump
-• Realistic 2D/3D jumper wires & NPN transistor physics
-• Instant 2D/3D tab switching (fixed Android 3D lag & white flashes)
-• 1-tap mobile Oscilloscope toggle & cleaner HUD
+ElectroLab v1.0.19 — Realistic Circuits & 3D Explosions!
+• Short a battery and it swells, smokes and bursts in 2D and 3D
+• Tidy wires that go around parts instead of crossing over them
+• Realistic parts, workbench and proper schematic symbols
+• Sharper 3D Lab and a much smoother Circuit screen on phones
+• Fixed: puzzles no longer complete by themselves or replace your own circuit
