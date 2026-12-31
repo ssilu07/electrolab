@@ -7,7 +7,7 @@ import CARDS from './captions.json';
 const W = 1080, H = 1920; export const DURATION = 91.7;
 const out = document.getElementById('out'); out.width = W; out.height = H; const g2 = out.getContext('2d');
 const glc = document.createElement('canvas'), renderer = new THREE.WebGLRenderer({ canvas: glc, antialias: false, preserveDrawingBuffer: true }); renderer.setPixelRatio(1); renderer.setSize(W, H, false); renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
-const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(42, W / H, 0.1, 80); let w, post, icon;
+const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(42, W / H, 0.1, 140); let w, post, icon;
 const bp = (x, y, z) => V(x, y, z).add(BOARD), rp = (x, y, z) => V(x + RELAY[0], y + RELAY[1], z + RELAY[2]).add(BOARD), pp = (k, dy = 0) => bp(P[k][0], P[k][1] + dy, P[k][2]);
 const win = (t, a, b, f = 0.15) => Math.min(ease(t, a, a + f), 1 - ease(t, b - f, b)), inn = (t, L) => L.some(([a, b]) => t >= a && t < b);
 
