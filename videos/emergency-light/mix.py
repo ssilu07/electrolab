@@ -70,4 +70,4 @@ for i, q in enumerate(env): tgt = 1.0 if q > 0.03 else 0.0; s += (tgt - s) * (0.
 m *= (hold * db(-7.5 * np.interp(np.arange(N) / k, np.arange(len(g)), g)) * np.clip(x / 0.05, 0, 1))[:, None]
 out = voice + bus + m; pk = np.abs(out).max(); out = np.tanh(out * 1.05) / np.tanh(1.05) if pk > 0.95 else out
 print("voice end", round(len(v) / SR, 2), "music len", round((end) / SR, 2), "raw peak", round(float(pk), 2))
-subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ac", "2", "-ar", str(SR), "-i", "-", "-af", "loudnorm=I=-14.5:TP=-2.2:LRA=9", "-ar", "48000", sys.argv[1]], input=out.astype(np.float32).tobytes(), check=True)
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ac", "2", "-ar", str(SR), "-i", "-", "-af", "loudnorm=I=-14.5:TP=-2.2:LRA=9,alimiter=limit=0.6:level=false:attack=2:release=40", "-ar", "48000", sys.argv[1]], input=out.astype(np.float32).tobytes(), check=True)
