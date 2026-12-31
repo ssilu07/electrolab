@@ -9,7 +9,7 @@ export const YARD = 40;
 const g3 = () => new THREE.Group();
 const at = (o, x, y, z) => { o.position.set(x, y, z); return o; };
 
-function plant(seed, flower) {
+export function plant(seed, flower) {
   const g = g3(), r = rng(seed); g.add(mesh(new THREE.LatheGeometry([[0, 0], [0.2, 0], [0.29, 0.42], [0.33, 0.42], [0.33, 0.52], [0.27, 0.52], [0.25, 0.44], [0, 0.44]].map(([a, b]) => new THREE.Vector2(a, b)), 28), paint('#c9603a', 4)));
   const leaf = new THREE.Shape(); leaf.moveTo(0, 0); leaf.quadraticCurveTo(0.09, 0.12, 0, 0.34); leaf.quadraticCurveTo(-0.09, 0.12, 0, 0); const lg = new THREE.ShapeGeometry(leaf, 6);
   const mats = ['#3f9b3a', '#58b545', '#2e7f3a'].map((c) => toon({ color: c, side: THREE.DoubleSide }));
@@ -18,7 +18,7 @@ function plant(seed, flower) {
     if (flower) g.add(ball(0.055 + r() * 0.03, flower, Math.cos(a) * L, 0.46 + h, Math.sin(a) * L)); }
   return g;
 }
-function house(w, h, d, color, seed, { door = false, wins = 2, winColor = '#2a2f45' } = {}) {
+export function house(w, h, d, color, seed, { door = false, wins = 2, winColor = '#2a2f45' } = {}) {
   const g = g3(); g.add(box(w, h, d, toon({ map: wallTex(color, seed, { cracks: 6, a: 0.09 }) }), 0, h / 2, 0)); g.add(box(w + 0.25, 0.16, d + 0.25, paint('#e8dcc0', 2), 0, h + 0.08, 0)); g.add(box(w + 0.02, 0.5, d + 0.02, paint('#a8412c', 6), 0, 0.25, 0));
   const glow = []; for (let i = 0; i < wins; i++) { const x = (i - (wins - 1) / 2) * (w / wins); const m = toon({ color: winColor }); glow.push(m); g.add(box(0.72, 0.95, 0.1, paint('#7a4526', 7), x, h * 0.66, d / 2)); g.add(box(0.56, 0.78, 0.12, m, x, h * 0.66, d / 2 + 0.01)); for (let k = -1; k <= 1; k++) g.add(cyl(0.015, 0.015, 0.8, '#3a2a20', x + k * 0.16, h * 0.66, d / 2 + 0.09, 6)); g.add(box(0.9, 0.08, 0.3, paint('#e8dcc0', 2), x, h * 0.66 + 0.56, d / 2 + 0.1)); }
   if (door) { g.add(box(1, 1.9, 0.12, toon({ map: woodTex('#8a4f2a', '#4d2814', 5) }), 0, 0.95, d / 2)); }
@@ -30,13 +30,13 @@ function sari(w, h, c1, c2, border, seed) {
   m.wave = (t, amp) => { const p = geo.attributes.position; for (let i = 0; i < p.count; i++) { const x = base[i * 3], y = base[i * 3 + 1], k = -y / h; p.setZ(i, Math.sin(x * 9 + seed) * 0.05 + k * amp * (Math.sin(t * 2.6 + x * 2.2 + seed) * 0.16 + Math.sin(t * 4.1 + y * 3) * 0.05)); p.setX(i, x * (1 - 0.06 * k * Math.sin(seed))); } p.needsUpdate = true; geo.computeVertexNormals(); };
   m.wave(0, 1); return m;
 }
-function resistor(L, bands) {
+export function resistor(L, bands) {
   const g = g3(); const pr = [[0, -0.27], [0.07, -0.27], [0.115, -0.22], [0.12, -0.16], [0.095, -0.1], [0.095, 0.1], [0.12, 0.16], [0.115, 0.22], [0.07, 0.27], [0, 0.27]].map(([a, b]) => new THREE.Vector2(a, b)); const b = mesh(new THREE.LatheGeometry(new THREE.SplineCurve(pr).getPoints(36).map((q) => new THREE.Vector2(Math.max(0, q.x), q.y)), 32), paint('#e6c48d', 12)); b.rotation.z = Math.PI / 2; g.add(b);
   bands.forEach((c, i) => { const x = [-0.18, -0.07, 0.02, 0.18][i], rr = i === 0 || i === 3 ? 0.134 : 0.106; const m = cyl(rr, rr, 0.045, c, x, 0, 0, 28); m.rotation.z = Math.PI / 2; g.add(m); });
   for (const s of [-1, 1]) { const l = cyl(0.02, 0.02, L / 2 - 0.26, '#c9ced6', s * (0.26 + (L / 2 - 0.26) / 2), 0, 0, 8); l.rotation.z = Math.PI / 2; g.add(l); const v = cyl(0.02, 0.02, 0.13, '#c9ced6', (s * L) / 2, -0.06, 0, 8); g.add(v); }
   const wrap = g3(); g.position.y = 0.13; wrap.add(g); return wrap;
 }
-const flatTag = (txt, bg, fg, w = 256, h = 128, font = 90) => canvasTex(w, h, (g) => { g.fillStyle = bg; g.fillRect(0, 0, w, h); g.fillStyle = fg; g.font = `800 ${font}px Poppins`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, w / 2, h / 2 + 6); });
+export const flatTag = (txt, bg, fg, w = 256, h = 128, font = 90) => canvasTex(w, h, (g) => { g.fillStyle = bg; g.fillRect(0, 0, w, h); g.fillStyle = fg; g.font = `800 ${font}px Poppins`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, w / 2, h / 2 + 6); });
 
 function lump(g, cv, seed) { const p = g.attributes.position, n = 51, m = 13, c = V(0, 0, 0); for (let i = 0; i < n; i++) { cv.getPointAt(i / (n - 1), c); const u = i / (n - 1), k0 = 0.75 + 0.5 * u; for (let j = 0; j < m; j++) { const q = i * m + j, a = (j / (m - 1)) * 6.283, k = k0 + 0.2 * Math.sin(u * 13 + seed) + 0.16 * Math.sin(a * 2 + u * 8 + seed); p.setXYZ(q, c.x + (p.getX(q) - c.x) * k, c.y + (p.getY(q) - c.y) * k, c.z + (p.getZ(q) - c.z) * k); } } g.computeVertexNormals(); }
 export function buildWorld(scene) {
