@@ -7,7 +7,7 @@ import { makeDadi, couplePoses, DSKIN, GOLD } from './dadi.js';
 export { BOARD };
 const g3 = () => new THREE.Group(), at = (o, x, y, z) => (o.position.set(x, y, z), o), metal = '#c9ced6';
 export const TR = [0.5, 0, 0.25], LEDP = [1.22, 0, -0.12], FIN = [-0.76, 0.09, 0.8];
-export const P = { bp: [-1.36, 0.99, -0.35], bn: [-1.04, 0.99, -0.35], cA: [-1.24, 0.06, 0.8], cB: [-0.28, 0.06, 0.8], ra: [-0.2, 0.04, 0.8], rb: [0.26, 0.04, 0.8], E: [0.32, 0.05, 0.28], B: [0.5, 0.05, 0.28], C: [0.68, 0.05, 0.28], qa: [0.08, 0.04, -0.5], qb: [0.6, 0.04, -0.5], la: [1.33, 0.04, -0.12], lc: [1.11, 0.04, -0.12] };
+export const P = { bp: [-1.36, 0.99, -0.35], bn: [-1.04, 0.99, -0.35], cA: [-1.24, 0.06, 0.8], cB: [-0.28, 0.06, 0.8], ra: [-0.2, 0.04, 0.8], rb: [0.26, 0.04, 0.8], E: [0.32, 0.05, 0.28], B: [0.5, 0.05, 0.28], C: [0.68, 0.05, 0.28], qa: [-0.4, 0.04, -0.5], qb: [0.12, 0.04, -0.5], la: [1.33, 0.04, -0.12], lc: [1.11, 0.04, -0.12] };
 function coin(k = 1) { const g = g3(), m = toon({ color: '#d8a83a' }), r = toon({ color: '#c9ced6' }); g.add(cyl(0.235, 0.235, 0.05, r, 0, 0.025, 0, 44)); g.add(cyl(0.175, 0.175, 0.056, m, 0, 0.026, 0, 40)); const t = mesh(new THREE.PlaneGeometry(0.24, 0.24), toon({ transparent: true, map: canvasTex(128, 128, (c) => { c.fillStyle = '#7a5410'; c.font = '800 96px Poppins'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('10', 64, 70); }) }), 0, 0.056, 0); t.rotation.x = -Math.PI / 2; g.add(t); g.scale.setScalar(k); const o = g3(); o.add(g); return o; }
 export function transistor() {
   const g = g3(), ts = new THREE.Shape(); for (let i = 0; i <= 26; i++) { const a = -0.42 + ((Math.PI + 0.84) * i) / 26, x = Math.cos(a) * 0.28, y = Math.sin(a) * 0.28; i ? ts.lineTo(x, y) : ts.moveTo(x, y); }
@@ -23,13 +23,13 @@ export function buildWorld(scene) {
   // LED face, only for the "didn't even notice" beat
   w.ledFace = g3(); for (const s of [-1, 1]) { const c = mesh(new THREE.TorusGeometry(0.052, 0.014, 8, 20, Math.PI), INK, s * 0.09, 0.72, 0.235); c.rotation.z = Math.PI; w.ledFace.add(c); } w.led.add(w.ledFace);
   w.cA = at(coin(), -1.02, 0, 0.8); w.cB = at(coin(), -0.5, 0, 0.8); B.add(w.cA, w.cB); w.tr = at(transistor(), ...TR); B.add(w.tr);
-  const bl = '#1c1c22', br = '#7a3f1d', or = '#ef7d1a'; w.r10 = at(resistor(0.46, [br, bl, or, GOLD]), 0.03, 0, 0.8); w.r33 = at(resistor(0.52, [or, or, br, GOLD]), 0.34, 0, -0.5); for (const r of [w.r10, w.r33]) { r.children[0].scale.set(0.84, 0.84, 0.84); B.add(r); }
+  const bl = '#1c1c22', br = '#7a3f1d', or = '#ef7d1a'; w.r10 = at(resistor(0.46, [br, bl, or, GOLD]), 0.03, 0, 0.8); w.r33 = at(resistor(0.52, [or, or, br, GOLD]), -0.14, 0, -0.5); for (const r of [w.r10, w.r33]) { r.children[0].scale.set(0.84, 0.84, 0.84); B.add(r); }
   w.kada = mesh(new THREE.TorusGeometry(0.3, 0.035, 14, 48), toon({ color: GOLD })); w.kada.rotation.x = Math.PI / 2; w.kadaG = g3(); w.kadaG.add(w.kada); B.add(w.kadaG);
   const wl = (p, c, r = 0.03) => { const m = wire(p, c, r); B.add(m); return m; }, red = '#e23b34', blk = '#2b2f38', blu = '#2f8fe0', yel = '#f2b51d', p = P;
   w.W = {
     s1: wl([p.bp, [-1.4, 1.16, -0.24], [-1.72, 0.7, 0.1], [-1.66, 0.12, 0.62], [-1.4, 0.07, 0.8], p.cA], red), s2: wl([p.cB, [0.05, 0.08, 0.8], [0.4, 0.08, 0.62], p.B], blu),
     s2a: wl([p.cB, [-0.24, 0.07, 0.8], p.ra], blu, 0.026), s2b: wl([p.rb, [0.42, 0.08, 0.66], p.B], blu),
-    s3a: wl([p.bp, [-1.3, 1.2, -0.45], [-0.75, 0.75, -0.66], [-0.2, 0.12, -0.56], p.qa], red), s3b: wl([p.qb, [0.9, 0.08, -0.5], [1.3, 0.08, -0.36], p.la], yel), s3c: wl([p.lc, [1.04, 0.08, 0.12], [0.84, 0.08, 0.32], p.C], yel),
+    s3a: wl([p.bp, [-1.3, 1.2, -0.45], [-0.95, 0.75, -0.66], [-0.6, 0.12, -0.56], p.qa], red), s3b: wl([p.qb, [0.9, 0.08, -0.5], [1.3, 0.08, -0.36], p.la], yel), s3c: wl([p.lc, [1.04, 0.08, 0.12], [0.84, 0.08, 0.32], p.C], yel),
     s4: wl([p.E, [0.2, 0.09, 0.42], [-0.25, 0.1, 0.34], [-0.66, 0.1, 0.14], [-0.8, 0.6, -0.05], [-0.95, 1.13, -0.24], p.bn], blk),
     x2: wl([p.cB, [0.2, 0.08, 0.78], [0.95, 0.08, 0.5], [1.34, 0.08, 0.15], p.la], red), x3: wl([p.lc, [0.75, 0.08, 0.06], [0, 0.1, 0.12], [-0.66, 0.1, 0.1], [-0.8, 0.6, -0.05], [-0.95, 1.13, -0.24], p.bn], blk),
     // module wires: input pair, output pair
