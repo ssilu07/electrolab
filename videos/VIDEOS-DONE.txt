@@ -1,0 +1,59 @@
+ELECTROLAB - BAN CHUKI VIDEOS KI LIST
+=====================================
+Naya video banane se pehle ye list dekho. Jo yahan "BAN GAYI" mein hai, use dobara mat banao.
+Naya video banne par use yahan jodo aur "ABHI BAAKI" se hatao.
+
+Last update: 2027-01-01   |   Ban gayi: 4   |   Baaki: 12
+
+
+BAN GAYI
+--------
+
+1. Water Tank Alarm (paani ki tanki ka alarm)
+   App project : water-tank-alarm
+   Folder      : videos/water-tank-alarm
+   Lambai      : 1 min 30 sec
+   Kahani      : Tanki overflow, neeche aunty ke kapde geele. Paani taaron ko chhute hi alarm.
+   Sikhaya     : transistor, 1k aur 10k resistor ka kaam
+
+2. Power-Cut Emergency Light (bijli jaate hi jalne wali light)
+   App project : emergency-light
+   Folder      : videos/emergency-light
+   Lambai      : 1 min 32 sec
+   Kahani      : Bittu padh raha hai, bijli jaati hai, light apne aap jal jaati hai.
+   Sikhaya     : relay (chowkidar), diode
+
+3. Dadi ka Touch Lamp (chhoote hi jalne wala lamp)
+   App project : touch-switch
+   Folder      : videos/touch-lamp
+   Lambai      : 1 min 41 sec
+   Kahani      : Bittu Dadi ke liye ungli se jalne wala lamp banata hai.
+   Sikhaya     : ungli se transistor chalana; soil tester, tank alarm, touch doorbell
+
+4. Laddu Chor: Laser Alarm (chor pakadne wala alarm)
+   App project : laser-burglar-alarm
+   Folder      : videos/laser-alarm
+   Lambai      : 1 min 50 sec
+   Kahani      : Rasoi se roz laddu gayab, Bittu laser lagata hai, chor Dadi nikalti hain.
+   Sikhaya     : light sensor (LDR), relay latch, reset button; tijori, gate, dukaan doorbell
+
+
+ABHI BAAKI (app ke project jin par video nahi bani)
+---------------------------------------------------
+- auto-street-light                   Automatic Street Light & Night Lamp
+- staircase-switch                    Staircase 2-Way Switch Wiring
+- diwali-chaser                       Festive Running LED Chaser Light
+- police-siren                        Police Siren & Dual Strobe Flasher
+- firefly-breathing-led               Firefly & Breathing Mood LED
+- car-mobile-charger                  12V Car Battery to 5V USB Charger
+- bonus-auto-street-light-relay       Auto Street Light Relay Controller
+- bonus-dark-buzzer-alarm             Dark-Activated Buzzer Alarm
+- bonus-relay-motor-latching-starter  Relay Motor Latching Starter (DOL)
+- home-fuse-overload                  Home Fuse & Overload Protection
+- inside-mobile-charger               Inside a Mobile Charger (AC to DC)
+- soil-moisture-pump                  Smart Farm: Automatic Water Pump
+
+
+NOTE
+----
+Git mein sirf videos ka source hai. MP4 files yahan nahi hain, unhe apne paas sambhal kar rakho.
