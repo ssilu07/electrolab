@@ -38,7 +38,10 @@ export const DockedLabHUD: React.FC<DockedLabHUDProps> = ({
 }) => {
   const theme = GLASS_THEMES[glassTheme] || GLASS_THEMES.cyber;
   const [meterMode, setMeterMode] = useState<MeterMode>('voltage');
-  const [collapsed, setCollapsed] = useState<boolean>(false);
+  // Phones start with the small reading only; the full cards would cover the board
+  const [collapsed, setCollapsed] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.innerWidth < 768
+  );
 
   // Auto-compact on mobile when ComponentDrawer expands to grid so the workbench stays unobstructed
   useEffect(() => {
