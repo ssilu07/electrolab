@@ -85,6 +85,8 @@ interface Lab3DViewProps {
   onAddWire: (fromPinId: string, toPinId: string) => void;
   onSpawnComponent: (type: ComponentType, atPos?: { x: number; y: number }) => void;
   glassTheme: GlassTheme;
+  /** Leaves only the bench on screen */
+  hideControls?: boolean;
   resetCameraTrigger?: number;
   onRegisterSnapshot?: (fn: (() => string | null) | null) => void;
   onRegisterPinProjector?: (fn: ((pinId: string) => { x: number; y: number } | null) | null) => void;
@@ -108,6 +110,7 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
   onAddWire,
   onSpawnComponent,
   glassTheme: _glassTheme,
+  hideControls = false,
   resetCameraTrigger = 0,
   onRegisterSnapshot,
   onRegisterPinProjector,
@@ -1659,7 +1662,7 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       {/* Sleek Floating 3D Hint + Camera Controls (Top Right, above z-20 Quick-Action Pill) */}
       <div
         style={{ top: 'calc(max(6px, env(safe-area-inset-top, 0px)) + 52px)' }}
-        className={`absolute right-3 sm:right-4 flex flex-col items-end gap-1.5 font-sans ${
+        className={`absolute right-3 sm:right-4 ${hideControls ? 'hidden' : 'flex'} flex-col items-end gap-1.5 font-sans ${
           cameraMenuOpen || showHint ? 'z-40' : 'z-20'
         }`}
       >
@@ -1803,7 +1806,7 @@ export const Lab3DView: React.FC<Lab3DViewProps> = ({
       {/* 3D Glass Badge Indicator (Bottom Left) */}
       <div
         style={{ bottom: 'calc(var(--ad-banner-height, 0px) + 84px)' }}
-        className="absolute left-4 z-20 hidden md:flex items-center gap-2 px-3 py-1.5 rounded-2xl glass-panel text-[11px] font-mono text-slate-300 transition-[bottom] duration-200"
+        className={`absolute left-4 z-20 hidden ${hideControls ? '' : 'md:flex'} items-center gap-2 px-3 py-1.5 rounded-2xl glass-panel text-[11px] font-mono text-slate-300 transition-[bottom] duration-200`}
       >
         <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
         <span>3D WebGL Engine</span>

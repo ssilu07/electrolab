@@ -37,6 +37,7 @@ import {
   Vibrate,
   FileText,
   Lock,
+  EyeOff,
 } from 'lucide-react';
 
 export type MainNavScreen = 'circuit' | 'instruments' | '3d' | 'challenges' | 'real_lab' | 'presets';
@@ -74,6 +75,8 @@ export interface TopBarProps {
   onRateApp?: () => void;
   onCheckUpdates?: () => void;
   onReplayTutorial?: () => void;
+  /** Left out while the controls must stay on screen */
+  onHideControls?: () => void;
   onOpenSparksShop?: () => void;
   settingsOpen?: boolean;
   onSettingsOpenChange?: (open: boolean) => void;
@@ -108,6 +111,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onRateApp,
   onCheckUpdates,
   onReplayTutorial,
+  onHideControls,
   onOpenSparksShop,
   settingsOpen: controlledSettingsOpen,
   onSettingsOpenChange,
@@ -252,7 +256,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 NativeBridge.haptic('light');
                 onSelectScreen('challenges');
               }}
-              className="flex md:hidden items-center gap-1 min-h-[34px] px-2 py-1 rounded-2xl text-[10px] font-bold game-btn game-btn-emerald shrink-0"
+              className="flex max-[389px]:hidden md:hidden items-center gap-1 min-h-[34px] px-2 py-1 rounded-2xl text-[10px] font-bold game-btn game-btn-emerald shrink-0"
               title={`Mission ${currentLevelIndex + 1}: ${activeChallenge.title}`}
               aria-label={`Active Mission ${currentLevelIndex + 1}: ${activeChallenge.title}`}
             >
@@ -264,6 +268,21 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Right Floating Action Pills */}
         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 pointer-events-auto">
+          {onHideControls && (
+            <button
+              onClick={() => {
+                soundFX.playClick();
+                NativeBridge.haptic('light');
+                onHideControls();
+              }}
+              className="game-btn game-btn-slate p-2 rounded-2xl shrink-0 text-cyan-300"
+              title={t.hideControls}
+              aria-label={t.hideControls}
+            >
+              <EyeOff className="w-4 h-4" />
+            </button>
+          )}
+
           {/* Tactile 3D SIMULATE / LIVE Power Button */}
           <button
             onClick={handleSimToggle}

@@ -43,6 +43,7 @@ import { isLowEndDevice } from './utils/devicePerf';
 import { adService } from './services/adService';
 import { playStoreService } from './services/playStoreService';
 import { notificationService } from './services/notificationService';
+import { useI18n } from './services/i18nService';
 import { ToastContainer } from './components/Toast';
 import { getPerfTier } from './utils/devicePerf';
 import { NativeBridge } from './utils/nativeBridge';
@@ -69,6 +70,7 @@ import {
   BookOpen,
   Undo2,
   Redo2,
+  Eye,
 } from 'lucide-react';
 
 const WIRE_COLORS = ['#3b82f6', '#ef4444', '#22c55e', '#f59e0b', '#a855f7', '#06b6d4', '#e2e8f0'];
@@ -324,6 +326,9 @@ export function App() {
   const [showSparksShopModal, setShowSparksShopModal] = useState<boolean>(false);
   const [showLabReportModal, setShowLabReportModal] = useState<boolean>(false);
   const [showSettingsDrawer, setShowSettingsDrawer] = useState<boolean>(false);
+  const { t } = useI18n();
+  // Clears every bar and panel off the board until the user brings them back
+  const [controlsHidden, setControlsHidden] = useState<boolean>(false);
   const [activeExperimentTitle, setActiveExperimentTitle] = useState<string | null>(null);
   const live3dSnapshotRef = useRef<(() => string | null) | null>(null);
   const [tutorialActive, setTutorialActive] = useState<boolean>(() => shouldRunInitialTutorial());
@@ -540,7 +545,12 @@ export function App() {
         setShowRatingModal(false);
         return true;
       }
-      // 2. Active component selected / active wiring mode -> clear selection/wiring
+      // 2. Controls hidden -> bring them back
+      if (controlsHidden) {
+        setControlsHidden(false);
+        return true;
+      }
+      // 3. Active component selected / active wiring mode -> clear selection/wiring
       if (selectedComponentId) {
         setSelectedComponentId(null);
         return true;
@@ -549,7 +559,7 @@ export function App() {
         setWiringFromPinId(null);
         return true;
       }
-      // 3. Main screen -> double-back-to-exit
+      // 4. Main screen -> double-back-to-exit
       const now = Date.now();
       if (lastBackPressRef.current && now - lastBackPressRef.current < 2000) {
         return false; // allow exit
@@ -564,6 +574,7 @@ export function App() {
       unregisterBack();
     };
   }, [
+    controlsHidden,
     showLabReportModal,
     showShareModal,
     showPresetsModal,
@@ -638,6 +649,16 @@ export function App() {
       unsubEntitlement();
     };
   }, [addToast]);
+
+  // A reminder can switch screens by itself; never leave the user there without controls
+  useEffect(() => {
+    setControlsHidden(false);
+  }, [activeScreen, gameMode]);
+
+  const handlePuzzleSolved = useCallback(() => {
+    clearToasts();
+    setControlsHidden(false); // the result card is part of the puzzle panel
+  }, [clearToasts]);
 
   const is3DVisible = activeScreen !== 'instruments' && (activeScreen === '3d' || viewMode === '3d');
   const [hasMounted3D, setHasMounted3D] = useState<boolean>(true);
@@ -2170,8 +2191,12 @@ export function App() {
   const selectedComponent = components.find((c) => c.id === selectedComponentId) || null;
   const currentChallenge = CHALLENGE_LEVELS[currentLevelIndex];
 
+  // Hidden with CSS, so open drawers and puzzle progress survive
+  const controlsClass = controlsHidden ? 'hidden' : 'contents';
+
   return (
     <div className={`relative w-screen h-screen overflow-hidden bg-[#050811] text-slate-100 font-sans select-none ${isScreenShaking ? 'animate-screen-shake' : ''}`}>
+      <div className={controlsClass}>
       {/* Top Cyber Command Bar */}
       <TopBar
         activeScreen={activeScreen}
@@ -2206,6 +2231,7 @@ export function App() {
         onOpenLabReport={handleOpenLabReport}
         onRateApp={() => setShowRatingModal(true)}
         onReplayTutorial={handleStartTutorial}
+        onHideControls={tutorialActive ? undefined : () => setControlsHidden(true)}
         onCheckUpdates={() => {
           addToast('info', 'Connecting to Play Store...', 'Checking for the latest updates.');
           playStoreService.checkForUpdate().then((info) => {
@@ -2231,6 +2257,8 @@ export function App() {
           });
         }}
       />
+
+      </div>
 
       {/* Main Viewport: Instruments Studio + Persistent 3D WebGL Lab + 2D Workbench Canvas */}
       {activeScreen === 'instruments' && (
@@ -2268,6 +2296,7 @@ export function App() {
               onAddWire={handleAddWire}
               onSpawnComponent={handleSpawnComponent}
               glassTheme={glassTheme}
+              hideControls={controlsHidden}
               resetCameraTrigger={reset3dCameraTrigger}
               onRegisterSnapshot={handleRegister3DSnapshot}
               onRegisterPinProjector={handleRegister3DPinProjector}
@@ -2308,6 +2337,7 @@ export function App() {
         />
       )}
 
+      <div className={controlsClass}>
       {/* Persistent Circuit Health Status Pill (2D & 3D Workbench) */}
       {(activeScreen === 'circuit' || activeScreen === '3d') &&
         !tutorialActive &&
@@ -2353,7 +2383,7 @@ export function App() {
       })()}
 
       {/* 3D Mode Floating Quick-Action Pill (Rotate, Delete, Reset 3D Camera) */}
-      {(activeScreen === '3d' || viewMode === '3d') && !tutorialActive && (
+      {is3DVisible && !tutorialActive && (
         <div
           style={{
             // Below the mission card while a puzzle is open
@@ -2597,6 +2627,8 @@ export function App() {
         </div>
       )}
 
+      </div>
+
       {/* Floating Quick-Action HUD on Selected Component (in 2D mode) */}
       {viewMode !== '3d' && selectedComponent && (
         (() => {
@@ -2735,6 +2767,7 @@ export function App() {
         })()
       )}
 
+      <div className={controlsClass}>
       {/* Floating HUD: Live Circuit Telemetry (Bottom Left) */}
       {activeScreen !== 'instruments' && (
       <div
@@ -2859,6 +2892,8 @@ export function App() {
         />
       )}
 
+      </div>
+
       {/* Digital Multimeter (DMM) floating widget on canvas */}
       {multimeter.enabled && (activeScreen === 'circuit' || activeScreen === '3d') && (
         <Multimeter
@@ -2887,6 +2922,7 @@ export function App() {
         />
       )}
 
+      <div className={controlsClass}>
       {/* Challenge / Guided Puzzle HUD Panel (Screenshot 3) */}
       {(activeScreen === 'challenges' || gameMode === 'challenge') && currentChallenge && (
         <ChallengePanel
@@ -2902,7 +2938,7 @@ export function App() {
             particleSystemRef.current.clear();
             prevBlownRef.current.clear();
           }}
-          onSolved={clearToasts}
+          onSolved={handlePuzzleSolved}
           onNextLevel={() => {
             if (currentLevelIndex < CHALLENGE_LEVELS.length - 1) {
               setCurrentLevelIndex((prev) => prev + 1);
@@ -2915,6 +2951,8 @@ export function App() {
           onPromptRating={() => setShowRatingModal(true)}
         />
       )}
+
+      </div>
 
       {/* Presets Modal */}
       {showPresetsModal && (
@@ -2960,6 +2998,7 @@ export function App() {
         </Suspense>
       )}
 
+      <div className={controlsClass}>
       {/* Real-World Environment Simulator Controls (Day/Night, Water Level, Laser Beam) */}
       {activeRealExperiment && (activeScreen === 'circuit' || activeScreen === '3d') && (
         <RealEnvironmentWidget
@@ -2972,6 +3011,8 @@ export function App() {
           onClose={() => setActiveRealExperiment(null)}
         />
       )}
+
+      </div>
 
       {/* Share / Export Modal */}
       {showShareModal && (
@@ -3125,6 +3166,7 @@ export function App() {
         hasBottomActionBar={activeScreen === 'challenges' || gameMode === 'challenge'}
       />
 
+      <div className={controlsClass}>
       {/* 3D Mast Floating Bottom Navigation Bar */}
       <BottomNav3D
         activeScreen={activeScreen}
@@ -3132,6 +3174,8 @@ export function App() {
         isRealLabActive={!!activeRealExperiment}
         glassTheme={glassTheme}
       />
+
+      </div>
 
       {/* Dedicated Non-Interactive Safe-Zone Backdrop behind Native AdMob Banner (prevents accidental clicks & canvas overlap) */}
       {bannerSafeOffset > 0 && (
@@ -3142,6 +3186,7 @@ export function App() {
         />
       )}
 
+      <div className={controlsClass}>
       {/* Quick Status / Hints overlay at bottom right */}
       <div
         style={{ bottom: 'calc(var(--ad-banner-height, 0px) + 74px)' }}
@@ -3173,6 +3218,23 @@ export function App() {
           </>
         )}
       </div>
+      </div>
+
+      {controlsHidden && (
+        <button
+          onClick={() => {
+            soundFX.playClick();
+            NativeBridge.haptic('light');
+            setControlsHidden(false);
+          }}
+          style={{ top: 'max(6px, env(safe-area-inset-top, 0px))' }}
+          className="fixed right-2 sm:right-4 z-30 w-11 h-11 rounded-2xl bg-slate-950/70 border border-white/20 text-cyan-300 flex items-center justify-center active:scale-95 transition"
+          title={t.showControls}
+          aria-label={t.showControls}
+        >
+          <Eye className="w-5 h-5" />
+        </button>
+      )}
     </div>
   );
 }

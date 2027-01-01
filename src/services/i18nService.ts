@@ -147,6 +147,8 @@ export interface Translations {
   drawerNoMatch: string;
   drawerClearSearch: string;
   partsAndIcs: string;
+  hideControls: string;
+  showControls: string;
 }
 
 const TRANSLATIONS: Record<Language, Translations> = {
@@ -292,6 +294,8 @@ const TRANSLATIONS: Record<Language, Translations> = {
     drawerNoMatch: 'No components match',
     drawerClearSearch: 'Reset',
     partsAndIcs: 'Parts & ICs',
+    hideControls: 'Hide controls',
+    showControls: 'Show controls',
   },
 
   hi: {
@@ -436,6 +440,8 @@ const TRANSLATIONS: Record<Language, Translations> = {
     drawerNoMatch: 'कोई कंपोनेंट नहीं मिला',
     drawerClearSearch: 'रीसेट',
     partsAndIcs: 'पार्ट्स और IC',
+    hideControls: 'कंट्रोल छुपाएँ',
+    showControls: 'कंट्रोल दिखाएँ',
   },
 
   ru: {
@@ -580,6 +586,8 @@ const TRANSLATIONS: Record<Language, Translations> = {
     drawerNoMatch: 'Детали не найдены',
     drawerClearSearch: 'Сброс',
     partsAndIcs: 'Детали и ИС',
+    hideControls: 'Скрыть панели',
+    showControls: 'Показать панели',
   },
 };
 
